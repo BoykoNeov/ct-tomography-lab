@@ -1,4 +1,4 @@
-# CT Tomography Lab v0.4.0
+# CT Tomography Lab v0.4.1
 
 Interactive computed-tomography simulator: Radon transform → sinogram →
 filtered back-projection / fan-beam / iterative reconstruction, with the

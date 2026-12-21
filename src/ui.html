@@ -52,6 +52,25 @@
   #status.err{color:var(--red);white-space:normal}
   #busy{font-family:var(--mono);font-size:12px;color:var(--amber);visibility:hidden;white-space:nowrap}
   #hoverReadout{font-family:var(--mono);font-size:12px;color:var(--accent);white-space:nowrap}
+  /* ---------- numbered section banners (v0.4.1 regroup) ---------- */
+  .secthead{display:flex;align-items:baseline;gap:10px;margin:26px 2px 10px;
+            border-bottom:1px solid var(--line);padding-bottom:6px}
+  .secthead .no{font-family:var(--mono);font-size:12px;color:#0b1220;background:var(--accent);
+            border-radius:6px;padding:2px 8px;font-weight:700;white-space:nowrap}
+  .secthead h2{margin:0;font-size:17px}
+  .secthead .hint{color:var(--faint);font-size:12.5px}
+  .subhead{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+            color:var(--accent);margin:14px 0 8px}
+  .subhead:first-of-type{margin-top:2px}
+  /* ---------- hover / hold help tooltip ---------- */
+  #tip{position:fixed;z-index:60;max-width:min(320px,86vw);background:#0d1830;color:var(--text);
+       border:1px solid var(--line2);border-radius:10px;padding:9px 12px;font-size:12.5px;
+       line-height:1.45;box-shadow:0 8px 28px rgba(0,0,0,.55);pointer-events:none;
+       opacity:0;transition:opacity .12s}
+  #tip.on{opacity:1}
+  #tip b{color:var(--accent)}
+  [data-help]{cursor:help}
+  button[data-help],input[data-help],select[data-help]{cursor:pointer}
   /* ---------- toolbar rows ---------- */
   .toolbar{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
   .toolbar .group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -175,13 +194,14 @@
       priors do to structures they never saw (try the metal hip).
       <b>4D cone-beam</b> adds respiratory gating: a breathing lung tumour,
       phase-binned FDK, and the ITV margin radiotherapy actually treats.
-      <b>v0.4</b> is the campaign + phase/dark-field + learned PnP + 4D
+      <b>v0.4.1</b> regroups the interface into numbered sections and adds hover/hold help on every control. <b>v0.4</b> is the campaign + phase/dark-field + learned PnP + 4D
       cone-beam + longitudinal tube-current modulation with organ-dose
       proxies.</p>
   </div>
   <span class="badge" id="badge">core: starting…</span>
 </header>
 
+<div class="secthead"><span class="no">1</span><h2>Mode</h2><span class="hint">pick the scanner / exam type — each tab presets a sane protocol; hover or hold any control for help</span></div>
 <!-- ===================== MODE TABS ===================== -->
 <section class="panel" style="padding:10px 16px">
   <div class="toolbar">
@@ -203,6 +223,7 @@
   </div>
 </section>
 
+<div class="secthead"><span class="no">2</span><h2>Images</h2><span class="hint">phantom truth · sinogram · reconstruction · difference</span></div>
 <!-- ===================== STAGE ===================== -->
 <div class="stage">
   <figure>
@@ -296,6 +317,7 @@
   </div>
 </section>
 
+<div class="secthead"><span class="no">3</span><h2>Scan protocol</h2><span class="hint">phantom · acquisition · reconstruction · corrections — only the active mode's panel shows</span></div>
 <!-- ===================== CONTROLS ===================== -->
 <div class="controls">
   <section class="panel">
@@ -330,6 +352,7 @@
 
   <section class="panel">
     <h2>Acquisition</h2>
+    <div class="subhead">Geometry &amp; exposure</div>
     <div class="ctl">
       <label><span>Geometry</span></label>
       <div class="seg" id="segGeometry">
@@ -363,6 +386,7 @@
       <input type="range" id="inI0" min="3" max="7" step="0.1" value="5.3">
       <div class="desc" id="doseReadout" style="min-height:16px"></div>
     </div>
+    <div class="subhead">Patient, scatter &amp; bowtie</div>
     <div class="ctl">
       <label for="selMotion"><span>Patient motion</span></label>
       <select id="selMotion">
@@ -394,6 +418,7 @@
 
   <section class="panel">
     <h2>Reconstruction</h2>
+    <div class="subhead">Algorithm</div>
     <div class="ctl">
       <label><span>Method</span></label>
       <div class="seg" id="segMethod">
@@ -426,6 +451,7 @@
         <input type="range" id="inPrior" min="0" max="0.6" step="0.01" value="0.15">
       </div>
     </div>
+    <div class="subhead">Corrections</div>
     <div class="checkrow">
       <label for="chkMar">Metal-artifact reduction (MAR)</label>
       <input type="checkbox" id="chkMar">
@@ -439,6 +465,7 @@
       <input type="checkbox" id="chkMocomp">
     </div>
     <div class="desc" id="mocompInfo" style="min-height:16px"></div>
+    <div class="subhead">Grid &amp; noise</div>
     <div class="ctl">
       <label for="selGrid"><span>Reconstruction grid</span></label>
       <select id="selGrid">
@@ -679,6 +706,7 @@
   </section>
 </div>
 
+<div class="secthead"><span class="no">4</span><h2>Results</h2><span class="hint">measured against the known phantom — hover a card for what it means</span></div>
 <!-- ===================== METRICS ===================== -->
 <div class="metrics">
   <div class="card score">
@@ -733,6 +761,7 @@
 </div>
 
 
+<div class="secthead"><span class="no">5</span><h2>Files, campaign &amp; challenges</h2><span class="hint">export the slice, or play the dose-vs-quality game</span></div>
 <!-- ===================== DICOM ===================== -->
 <section class="panel">
   <h2>DICOM export / import <span class="hint">— Explicit VR Little Endian subset; untested against Romexis — opening the exported file there is the real test</span></h2>
@@ -798,6 +827,7 @@
   <div id="challengeVerdict"></div>
 </section>
 
+<div class="secthead"><span class="no">6</span><h2>Explainer</h2><span class="hint">what each image and artifact is</span></div>
 <!-- ===================== EXPLAINER ===================== -->
 <section class="panel">
   <h2>What am I seeing?</h2>
@@ -1000,10 +1030,11 @@
   </div>
 </section>
 
-<footer>Rust core v0.4 · one codebase for browser (WASM) and Windows desktop · phantom images are the
+<footer>Rust core v0.4.1 · one codebase for browser (WASM) and Windows desktop · phantom images are the
   validation anchor: every metric above is measured against known ground truth, not eyeballed.
   <span id="anchorCount">102</span> validation anchors (<code>ct validate</code>).</footer>
 </div>
+<div id="tip" role="tooltip"></div>
 
 <script>
 "use strict";
@@ -2855,7 +2886,174 @@ function bindDicom(){
   });
 }
 
+
+/* ================= hover / hold help (v0.4.1) =================
+   HELP maps element id -> [title, body]; SEG_HELP maps
+   "segId:value" for segmented buttons. Hover (mouse) or
+   hold ~0.9 s (touch) shows the tooltip; a hold suppresses
+   the click so exploring help never changes a setting. */
+const HELP = {
+ selPhantom:["Test object","The ground-truth phantom the scanner measures. Every metric is scored against it. Watch: metal hip and spectral phantoms exist to break specific assumptions."],
+ btnSnapshot:["Snapshot compare","Freeze this reconstruction, change a knob, and read ΔRMSE / Δdose against the frozen one."],
+ btnClearSnap:["Clear snapshot","Discard the frozen comparison image."],
+ inViews:["Views","Projection angles per rotation. Fewer views = faster, lower dose, but sparse-view streaks. Watch the streak index below ~90."],
+ inRays:["Detectors per view","Detector samples across the fan. Too few for the grid = aliasing rings; more than ~2× grid buys little."],
+ inRange:["Angular range","360° full scan, ~220° short scan (Parker-weighted, nearly as good), below that limited-angle streaks dominate."],
+ inKvp:["Tube voltage","Higher kVp penetrates better and hardens less, but iodine contrast falls. Watch lesion CNR vs cupping."],
+ inI0:["Photon flux / dose","Photons per ray before the patient. Noise ∝ 1/√dose: 10× flux only halves the grain. This is the main dose knob."],
+ selMotion:["Patient motion","Rigid motion during the scan. Drift blurs, a sudden shift doubles edges, breathing ghosts periodically."],
+ inMotion:["Motion amplitude","Peak displacement in mm. A few mm already costs more RMSE than halving the dose."],
+ inScatter:["Scatter fraction","Compton-scattered photons reaching the detector add a low-frequency bias: cupping and HU errors, worst in large patients."],
+ chkScorr:["Scatter correction","Kernel-based estimate-and-subtract. Watch cupping/RMSE recover toward the no-scatter case."],
+ inBowtie:["Bowtie filter","Shaped filter cutting fluence where the patient is thin. Dose falls, centre noise unchanged; edges get noisier."],
+ selFilter:["Reconstruction filter","None = plain back-projection (1/r blur). Ram–Lak sharpest/noisiest, Hann smoothest. The classic resolution–noise trade."],
+ inCutoff:["Filter cutoff","Fraction of Nyquist kept. Lower cutoff = smoother, quieter, blurrier — often better CNR at low dose."],
+ inIter:["Iterations","More iterations fit the data closer — until noise/model mismatch is fitted too (semi-convergence). Watch RMSE vs iteration."],
+ inPrior:["Prior strength","How hard the regulariser smooths / preserves edges. Too strong erases small lesions while metrics still look calm."],
+ chkMar:["Metal-artifact reduction","NMAR: interpolate the sinogram across the metal trace using a segmented prior, then reinsert the metal. Try it on the pelvis phantom."],
+ chkBhc:["Beam-hardening correction","Model-based: segment bone, re-solve each ray under the true spectrum. Watch cupping and dark bands between bones."],
+ chkMocomp:["Motion compensation","Estimates per-view shifts from the sinogram centre-of-mass — no ground truth used. Fixes drift/breathing; a sudden jump can fool it."],
+ selGrid:["Reconstruction grid","Pixels across the image. Finer grid = sharper but noisier per pixel and slower; match it to views/detectors."],
+ btnSeed:["New noise realisation","Same protocol, fresh Poisson noise. If a 'lesion' vanishes, it was noise."],
+ inKvpLow:["Low tube voltage","Low-energy acquisition of the dual-energy pair. Wider split from the high kVp = better material separation, noisier maps."],
+ inKvpHigh:["High tube voltage","High-energy acquisition. 80/140 is the classic pair; try narrowing it and watch iodine-map noise explode."],
+ inVmi:["Virtual monoenergetic energy","Synthesised single-energy image. Low keV boosts iodine contrast and noise together; ~70 keV is the quiet optimum."],
+ inCone:["Cone half-angle","Wider cone = more volume per rotation, worse Feldkamp incompleteness off the central plane."],
+ inSliceZ:["Axial slice z","FDK is exact only at z=0. Slide off-centre and watch matched inserts lose HU."],
+ inPitch:["Pitch","Table feed per rotation ÷ collimation. Higher = faster, broader slice profile, windmill artifacts, over-ranging dose."],
+ inSliceMm:["Nominal slice width","Collimation. Thinner slices resolve z detail but collect fewer photons each."],
+ inSliceZH:["Slice z","Which z the helical reconstruction shows. Try z=0.30 (the disc) at pitch 2 for windmill."],
+ inPerfTime:["Frame time","Seconds after contrast injection. Play the bolus to watch territories enhance — or fail to."],
+ btnPerfPlay:["Play bolus","Step through the 60 dynamic frames. The ischemic territory enhances late and weakly."],
+ inChargeSharing:["Charge sharing","Events recorded one energy bin too low. Left uncorrected: watch iodine/gadolinium quantification collapse."],
+ inPileup:["Pulse pileup","Count-rate loss at high flux (air, lung). Biases quantification where the beam is barely attenuated."],
+ inHeartRate:["Heart rate","Systole lasts ~0.3 s at any rate, so a faster heart leaves a shorter quiet diastolic window to gate into."],
+ inGatePhase:["Gate centre","Centre of the reconstruction window in % of the R–R interval. ~75% (mid-diastole) is usually quietest."],
+ inGateWidth:["Gate width","Wider = more views, less noise, more cardiac motion blur. Prospective dose scales with width."],
+ inEmphysema:["Emphysema","Alveolar destruction. Dark-field signal collapses while absorption HU barely moves — microstructure vs density."],
+ inVisibility:["Grating visibility V₀","Fringe quality of the interferometer. Phase/dark-field noise scales as 1/(V₀·√N); absorption is unaffected."],
+ inRespAmp:["Breathing amplitude","Peak tumour displacement; it travels twice this per cycle. 0 = breath-hold control."],
+ inRespPhase:["Selected phase","25% peak inspiration, 75% peak expiration. Main image is that phase bin's gated FDK."],
+ inSliceZ4D:["Axial slice z","Coronal extras cut through the tumour, where the breathing motion lives."],
+ inTcm:["Angular modulation","Tube current follows scout attenuation per angle; mean mA = 1 so total dose is unchanged — photons move to needy views."],
+ inTcmLong:["Longitudinal modulation","z-axis mA over a 16-slice head→pelvis stack. 0 = single-slice angular only. Benefit is noise uniformity + organ sparing."],
+ inTcmSlice:["Stack slice shown","Which of the 16 stack slices the main images show (lens 1, thyroid 2, breast 5–6)."],
+ inOrganSparing:["Organ-based sparing","Cut current while the source faces a superficial organ; compensate from behind/other slices. Proxy, not dosimetry."],
+ wlWidth:["Window width","Grey-scale range displayed. Narrow = high contrast, clipped extremes. Display only — data unchanged."],
+ wlLevel:["Window level","Centre HU of the display window. Brain ~40, lung ~−600, bone ~400."],
+ btnAcquire:["Acquire","Rotate the gantry adding one view at a time; watch streaks dissolve as angular coverage grows."],
+ btnStop:["Stop / reset","Stop the animation and return to the full data set."],
+ btnDicomExport:["DICOM export","Download the reconstruction as Explicit VR Little Endian DICOM (16-bit HU). Untested against Romexis — that opening is the real test."],
+ fileDicom:["DICOM import","Load a DICOM slice and view it with its stored window/level. Other transfer syntaxes are rejected, not misread."],
+ btnCampScan:["Scan — commit","Lock this protocol for the case; its charged dose comes out of the shift budget. Tune first, commit once."],
+ btnCampRestart:["Restart shift","Reset the campaign: 8 cases, full dose budget."],
+ btnCampExit:["Exit campaign","Leave campaign mode; free exploration with the current settings."],
+ btnClearChallenge:["Clear challenge","Remove the challenge constraints and return to free exploration."],
+ mScore:["Score","Quality (RMSE + lesion CNR) minus a dose penalty. Chasing 100 by dose alone does not work."],
+ mRmse:["RMSE","Root-mean-square HU error vs the known phantom. Lower is truer; dominated by edges and streaks."],
+ mNoise:["Noise","Grain (HU std) in uniform tissue. Falls as 1/√dose; filters trade it against sharpness."],
+ mCnr:["Lesion CNR","Contrast-to-noise of the lesion. ≳3 is detectable (Rose criterion); below that it drowns in grain."],
+ mDose:["Dose","Toy CTDIvol-style estimate from flux, views and kVp. Relative comparisons are meaningful; absolute mGy is a calibration."],
+ mStreak:["Streak index","Soft-tissue RMSE — isolates metal / photon-starvation / sparse-view streaks from honest edges."],
+ mCupping:["Cupping","Centre-minus-edge HU in uniform tissue. Beam hardening dips the centre negative; BHC should flatten it."],
+ mEdge:["Edge width","Sharpness of a known edge. Smaller is crisper — bought with noise via filter/cutoff."],
+ cvPhantom:["Phantom","Ground truth in HU — what is really there. Every metric is measured against this."],
+ cvSino:["Sinogram","Radon transform p(θ,s) = −ln(I/I₀): one row per view angle. Metal and motion leave readable traces here."],
+ cvRecon:["Reconstruction","The image the scanner produces. Hover to read pixel HU."],
+ cvDiff:["Difference","Reconstruction − phantom on a diverging scale. Structure here is artifact, not anatomy."],
+ badge:["Compute core","WASM = the Rust core running in your browser; desktop = the same core behind /api/sim. Identical numbers either way."]
+};
+const SEG_HELP = {
+ "segMode:0":["2D slice","Classic single-slice CT: FBP/SART/TV/MBIR/learned, dose vs quality vs motion."],
+ "segMode:1":["Dual-energy","Two spectra, split dose → iodine map + virtual monoenergetic image."],
+ "segMode:2":["Cone-beam 3D","Circular cone-beam + Feldkamp FDK: exact at z=0, artifacts off-plane."],
+ "segMode:3":["Helical","Spiral scan: pitch vs slice profile, windmill, over-ranging."],
+ "segMode:4":["Perfusion","Dynamic bolus tracking → CBF/CBV/MTT by deconvolution."],
+ "segMode:5":["Photon-counting","Energy bins + K-edge: iodine/gadolinium separation, optimal weighting vs EID."],
+ "segMode:6":["Cardiac","Retrospective ECG gating: freeze the coronary, score the calcium."],
+ "segMode:7":["Tube-current modulation","Scout-driven mA: same dose, uniform noise, spared organs."],
+ "segMode:9":["Phase / dark-field","Grating interferometry: electron-density and microstructure channels beside absorption."],
+ "segMode:10":["4D cone-beam","Respiratory gating: phase-binned FDK and the ITV margin."],
+ "segGeometry:0":["Parallel-beam","Idealised geometry; exact Radon maths, no magnification."],
+ "segGeometry:1":["Fan-beam","Real scanner geometry: point source, equiangular detector, Parker weights for short scans."],
+ "segMono:0":["Polychromatic","Real bremsstrahlung spectrum — beam hardening, cupping and dark bands emerge."],
+ "segMono:1":["Monoenergetic","Ideal single energy: no beam hardening. The control experiment."],
+ "segMethod:0":["FBP","Filtered back-projection: instant, linear, honest noise texture. The baseline everything else must beat."],
+ "segMethod:1":["SART","Iterative algebraic reconstruction with a smoothing prior. Helps sparse/low-dose, costs time."],
+ "segMethod:2":["TV (ASD-POCS)","Total-variation compressed sensing. Wins sparse-view; can cartoon texture if pushed."],
+ "segMethod:3":["MBIR","Model-based iterative: matched projector + count weights + edge prior. Best low-dose RMSE; slowest."],
+ "segMethod:4":["Learned PnP","Tiny CNN denoiser trained in-lab. Strongest in distribution — try the metal hip to see it erase what it never saw."],
+ "segDeView:0":["VMI view","Virtual monoenergetic image at the chosen keV."],
+ "segDeView:1":["Iodine map","Iodine concentration mg/mL from two-material decomposition. Bone leaks in — no bone basis."],
+ "segDeView:2":["Water map","Water-density image; iodine removed — the virtual non-contrast."],
+ "segHInterp:0":["180LI","180° linear interpolation: narrower slice profile, uses conjugate rays."],
+ "segHInterp:1":["360LI","360° linear interpolation: broader slice profile, smoother. Compare SSP widths."],
+ "segPerfView:0":["CBF","Cerebral blood flow map. The ischemic territory is the dark wedge."],
+ "segPerfView:1":["CBV","Cerebral blood volume map."],
+ "segPerfView:2":["MTT","Mean transit time = CBV/CBF. Prolonged where flow is compromised."],
+ "segPerfView:3":["Frame","Raw dynamic frame at the chosen time — what the deconvolution starts from."],
+ "segPcdBins:2":["2 bins","Two bins cannot separate three materials — decomposition is underdetermined and blows up. Try it."],
+ "segPcdBins:3":["3 bins","Minimum for water/iodine/gadolinium separation."],
+ "segPcdBins:4":["4 bins","Extra bin = better conditioning and weighting freedom."],
+ "segPcdView:0":["Optimal weighting","CNR-optimal bin combination vs energy-integrating detector at matched dose."],
+ "segPcdView:1":["Iodine map","Iodine concentration; gadolinium should be suppressed by its K-edge bin pair."],
+ "segPcdView:2":["Gadolinium map","Gadolinium concentration via the 50.2 keV K-edge jump."],
+ "segRespBins:4":["4 bins","Coarse phases: many views each, more motion inside a bin."],
+ "segRespBins:6":["6 bins","Balanced phase resolution vs views per bin."],
+ "segRespBins:8":["8 bins","Finer phases, sparser data per bin."],
+ "segRespBins:10":["10 bins","Finest phases; sparse-view streaks and ITV threshold inflation appear."]
+};
+function bindHelp(){
+  const tip=$("tip"); let holdTimer=null, suppressClick=false, shownFor=null;
+  const show=(el,h)=>{
+    tip.innerHTML="<b>"+h[0]+"</b> — "+h[1];
+    tip.classList.add("on"); shownFor=el;
+    const r=el.getBoundingClientRect();
+    tip.style.left="0px"; tip.style.top="0px";
+    const tw=tip.offsetWidth, th=tip.offsetHeight;
+    let x=Math.min(Math.max(8,r.left+r.width/2-tw/2),innerWidth-tw-8);
+    let y=r.top-th-10; if(y<8) y=r.bottom+10;
+    tip.style.left=x+"px"; tip.style.top=y+"px";
+  };
+  const hide=()=>{ tip.classList.remove("on"); shownFor=null; };
+  const attach=(el,h)=>{
+    if(!el||!h) return;
+    el.dataset.help="1"; el.setAttribute("aria-label",h[0]+": "+h[1]);
+    el.addEventListener("mouseenter",()=>show(el,h));
+    el.addEventListener("mouseleave",hide);
+    el.addEventListener("focus",()=>show(el,h));
+    el.addEventListener("blur",hide);
+    el.addEventListener("touchstart",()=>{
+      holdTimer=setTimeout(()=>{ show(el,h); suppressClick=true; },900);
+    },{passive:true});
+    const cancel=()=>{ if(holdTimer) clearTimeout(holdTimer); holdTimer=null; };
+    el.addEventListener("touchend",()=>{ cancel(); setTimeout(hide,1600); });
+    el.addEventListener("touchmove",cancel,{passive:true});
+    el.addEventListener("click",e=>{
+      if(suppressClick){ e.preventDefault(); e.stopPropagation(); suppressClick=false; }
+    },true);
+  };
+  let n=0;
+  for(const id in HELP){ const el=$(id); if(el){ attach(el,HELP[id]); n++; } }
+  document.querySelectorAll(".seg button").forEach(b=>{
+    const h=SEG_HELP[b.parentElement.id+":"+b.dataset.v];
+    if(h){ attach(b,h); n++; }
+  });
+  document.querySelectorAll("#wlPresets button").forEach(b=>{
+    attach(b,["Window preset","Set display window to W"+b.dataset.w+" L"+b.dataset.l+" HU. Display only."]); n++;
+  });
+  document.querySelectorAll("#campButtons button").forEach(b=>{
+    attach(b,["Campaign case","Start this case from a generic protocol; tune it under the shift dose budget, then Scan to commit."]); n++;
+  });
+  document.querySelectorAll("#chButtons button[data-ch]").forEach(b=>{
+    if(b.dataset.ch){ attach(b,["Challenge","Sets up the scanner with a constraint; meet the goal in the metrics above."]); n++; }
+  });
+  addEventListener("scroll",hide,{passive:true});
+  return n;
+}
+
 (async function init(){
+  bindHelp();
   bindControls(); bindDicom();
   bindSnapshot();
   bindChallenges();

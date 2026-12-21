@@ -264,3 +264,22 @@
   Measured full/fixed: lens 0.365/0.363 (head gains dose),
   thyroid 0.237/0.363, breast 0.312/0.363; sparing 1.0 → mean
   proxy ~0.80× at matched mean noise. Explicitly not dosimetry.
+
+- **D39. v0.4.1 interface regroup + hover/hold help (UI-only).**
+  Page organised into six numbered sections (1 Mode · 2 Images ·
+  3 Scan protocol · 4 Results · 5 Files, campaign & challenges ·
+  6 Explainer) with subheads inside Acquisition (Geometry &
+  exposure / Patient, scatter & bowtie) and Reconstruction
+  (Algorithm / Corrections / Grid & noise). No control moved
+  between panels and no physics/core change, so every calibrated
+  challenge/campaign threshold is untouched. Help is a custom
+  tooltip (not `title=`, which touch devices never show): hover
+  or keyboard focus on desktop, ~0.9 s hold on touch with the
+  subsequent click suppressed so exploring help cannot change a
+  setting. Coverage: 128 targets (69 by id incl. metric cards and
+  stage canvases, 38 segmented buttons, window presets, campaign
+  and challenge buttons), each stating what it does and what to
+  watch. Defaults audit: every mode-tab preset, all five methods,
+  all six phantoms and all eight campaign starting presets run
+  through the WASM core — see checkpoint for numbers; no broken
+  default found, so no preset/core default was changed.
