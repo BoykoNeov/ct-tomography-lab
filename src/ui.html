@@ -1,0 +1,2874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CT Tomography Lab v0.4 — campaign, phase/dark-field, learned PnP, 4D cone-beam, TCM</title>
+<style>
+  :root{
+    --bg:#0a0e14; --bg2:#0e1420; --panel:#121a29; --panel2:#162034;
+    --line:#22314d; --line2:#2c4066;
+    --text:#dbe7f5; --muted:#8fa6c2; --faint:#5f7594;
+    --accent:#22d3ee; --accent2:#38bdf8; --amber:#fbbf24; --green:#34d399;
+    --red:#f87171; --violet:#a78bfa;
+    --mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",Menlo,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--bg)}
+  body{margin:0;background:radial-gradient(1200px 500px at 50% -120px,#14263f 0%,var(--bg) 60%);
+       color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.45}
+  .wrap{max-width:1440px;margin:0 auto;padding:18px 18px 40px}
+  header{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 18px;margin-bottom:6px}
+  h1{font-size:28px;margin:0;letter-spacing:.2px;font-weight:700}
+  h1 .thin{color:var(--accent);font-weight:400}
+  .subtitle{color:var(--muted);max-width:860px;margin:2px 0 0}
+  .subtitle b{color:var(--text);font-weight:600}
+  .badge{margin-left:auto;font-family:var(--mono);font-size:12px;color:var(--accent);
+         border:1px solid var(--line2);border-radius:999px;padding:4px 12px;background:var(--panel);
+         white-space:nowrap}
+  .badge::before{content:"● ";color:var(--green)}
+  h2{font-size:15px;margin:0 0 10px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent2)}
+  h2 .hint{text-transform:none;letter-spacing:0;color:var(--faint);font-weight:400;font-size:12px}
+  .panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+         border-radius:12px;padding:14px 16px;margin-top:14px}
+  /* ---------- stage ---------- */
+  .stage{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
+  figure{margin:0;background:linear-gradient(180deg,var(--panel2),var(--panel));
+         border:1px solid var(--line);border-radius:12px;padding:10px 12px 8px;min-width:0}
+  figcaption{font-size:13px;font-weight:600;margin-bottom:2px}
+  figcaption .sub{display:block;font-weight:400;color:var(--faint);font-size:11.5px;margin-top:1px}
+  figure canvas{width:100%;height:auto;display:block;background:#000;border:1px solid #000;
+                border-radius:6px;aspect-ratio:1/1}
+  #cvPhantom,#cvRecon,#cvDiff{image-rendering:pixelated}
+  #cvSino{image-rendering:auto}
+  .axisrow{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;
+           font-family:var(--mono);margin-top:3px}
+  .statusbar{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-top:12px;
+             background:var(--panel);border:1px solid var(--line);border-radius:10px;
+             padding:8px 14px;min-height:38px}
+  #status{font-family:var(--mono);font-size:12.5px;color:var(--muted);flex:1 1 420px;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #status.err{color:var(--red);white-space:normal}
+  #busy{font-family:var(--mono);font-size:12px;color:var(--amber);visibility:hidden;white-space:nowrap}
+  #hoverReadout{font-family:var(--mono);font-size:12px;color:var(--accent);white-space:nowrap}
+  /* ---------- toolbar rows ---------- */
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+  .toolbar .group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .toolbar label{color:var(--muted);font-size:12.5px;white-space:nowrap}
+  .toolbar .val{font-family:var(--mono);font-size:12.5px;color:var(--text);min-width:64px}
+  button{font-family:var(--sans);font-size:13px;color:var(--text);background:#1b2a44;
+         border:1px solid var(--line2);border-radius:8px;padding:6px 13px;cursor:pointer}
+  button:hover{border-color:var(--accent2);background:#213453}
+  button:active{transform:translateY(1px)}
+  button.primary{background:#0e4a5e;border-color:var(--accent);color:#e0f7ff;font-weight:600}
+  button.primary:hover{background:#11607a}
+  button:disabled{opacity:.45;cursor:default;transform:none}
+  input[type=range]{accent-color:var(--accent);width:150px;cursor:pointer}
+  select{font-family:var(--sans);font-size:13px;color:var(--text);background:#1b2a44;
+         border:1px solid var(--line2);border-radius:8px;padding:5px 8px;cursor:pointer;max-width:100%}
+  input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;cursor:pointer;vertical-align:-3px}
+  /* ---------- gantry + acquire ---------- */
+  .acquire{display:grid;grid-template-columns:230px 1fr;gap:18px;align-items:center}
+  #cvGantry{width:100%;height:auto;display:block;background:#05080e;border:1px solid var(--line);
+            border-radius:10px;aspect-ratio:1/1}
+  .acquire .note{color:var(--muted);max-width:760px}
+  .acquire .note b{color:var(--text)}
+  #gantryInfo{font-family:var(--mono);font-size:12.5px;color:var(--accent);margin-top:6px;min-height:18px}
+  .btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  /* ---------- controls ---------- */
+  .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+  .controls .panel{margin-top:0}
+  .ctl{margin:10px 0}
+  .ctl>label{display:flex;justify-content:space-between;gap:10px;color:var(--muted);
+             font-size:12.5px;margin-bottom:3px}
+  .ctl>label .val{font-family:var(--mono);color:var(--text);white-space:nowrap}
+  .ctl input[type=range]{width:100%}
+  .ctl select{width:100%}
+  .desc{color:var(--faint);font-size:12px;min-height:32px;margin-top:4px}
+  .seg{display:flex;flex-wrap:wrap;border:1px solid var(--line2);border-radius:8px;overflow:hidden;max-width:100%}
+  .seg button{flex:1 1 auto;white-space:nowrap;border:0;border-radius:0;background:#141f33;padding:6px 4px;font-size:12.5px;color:var(--muted)}
+  .seg button+button{border-left:1px solid var(--line2)}
+  .seg button.on{background:#0e4a5e;color:#e0f7ff;font-weight:600}
+  .seg button:hover{background:#1d2f4d}
+  .seg button.on:hover{background:#11607a}
+  .checkrow{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:12px 0;
+            color:var(--muted);font-size:12.5px}
+  .checkrow label{cursor:pointer}
+  /* ---------- metrics ---------- */
+  .metrics{display:grid;grid-template-columns:repeat(8,1fr);gap:12px;margin-top:14px}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+        border-radius:12px;padding:11px 13px;min-width:0}
+  .card .name{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}
+  .card .big{font-family:var(--mono);font-size:23px;margin:2px 0 1px;white-space:nowrap}
+  .card .big .unit{font-size:12px;color:var(--muted)}
+  .card .cap{font-size:11.5px;color:var(--muted);line-height:1.35}
+  .card.score{border-color:var(--accent);background:linear-gradient(180deg,#123043,var(--panel))}
+  .card.score .big{font-size:32px;color:var(--accent)}
+  #scoreStars{color:var(--amber);font-size:16px;letter-spacing:2px;min-height:20px}
+  /* ---------- plots ---------- */
+  .plots{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
+  .plots figure canvas{aspect-ratio:13/9;background:#070b12}
+  .legend{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;min-height:15px}
+  .sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 2px 8px;border-radius:2px}
+  /* ---------- challenge / snapshot / explainer ---------- */
+  .chgrid{display:flex;flex-wrap:wrap;gap:10px}
+  .chgrid button{padding:8px 14px}
+  .chgrid button.on{border-color:var(--amber);color:var(--amber);background:#2a2110;font-weight:600}
+  #challengeGoal{margin-top:12px;color:var(--muted);max-width:920px}
+  #challengeGoal b{color:var(--text)}
+  #challengeVerdict{margin-top:8px;font-family:var(--mono);font-size:13px;min-height:20px}
+  /* ---------- protocol campaign ---------- */
+  #campaignBrief{margin-top:12px;color:var(--muted);max-width:920px;min-height:44px}
+  #campaignBrief b{color:var(--text)}
+  #campaignStatus{margin-top:8px;font-family:var(--mono);font-size:13px;min-height:40px;white-space:pre-line}
+  #campaignSummary{margin-top:8px;font-family:var(--mono);font-size:13px;min-height:20px}
+  .pass{color:var(--green);font-weight:700}
+  .fail{color:var(--amber);font-weight:700}
+  .snaprow{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  #snapshotBox{display:none;align-items:center;gap:14px}
+  #cvSnap{width:96px;height:96px;image-rendering:pixelated;background:#000;border:1px solid var(--line2);
+          border-radius:8px}
+  #snapInfo{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:pre-line}
+  .explain{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 26px}
+  .explain h3{font-size:13.5px;margin:12px 0 4px;color:var(--text)}
+  .explain p{margin:0;color:var(--muted);font-size:13px}
+  .explain code,.note code{font-family:var(--mono);color:var(--accent);font-size:12px}
+  footer{color:var(--faint);font-size:12px;margin-top:18px}
+  @media (max-width:1100px){
+    .stage{grid-template-columns:repeat(2,1fr)}
+    .metrics{grid-template-columns:repeat(4,1fr)}
+    .plots{grid-template-columns:repeat(2,1fr)}
+    .controls{grid-template-columns:1fr 1fr}
+    .explain{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width:640px){
+    .stage,.plots,.controls,.explain{grid-template-columns:1fr}
+    .metrics{grid-template-columns:repeat(2,1fr)}
+    .acquire{grid-template-columns:1fr}
+    #cvGantry{max-width:260px;margin:0 auto}
+    .badge{margin-left:0}
+    input[type=range]{width:120px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>CT Tomography Lab <span class="thin">/ Radon → reconstruction</span></h1>
+    <p class="subtitle">A scanner measures line integrals of attenuation — the <b>Radon transform</b> —
+      one projection angle at a time, stacking them into a <b>sinogram</b>. Filtered back-projection
+      (or iterative SART) inverts that transform back into an image in Hounsfield units.
+      The game: <b>dose vs. image quality vs. patient motion</b>. Every knob below is a real trade-off.
+      <b>v0.2</b> added dual-energy spectral CT, cone-beam 3D + Feldkamp, TV reconstruction,
+      scatter + bowtie, helical scanning and perfusion. <b>v0.3</b> adds photon-counting
+      K-edge imaging, model-based iterative reconstruction (MBIR), cardiac gating + calcium
+      scoring, tube-current modulation, motion compensation and DICOM export/import.
+      The <b>protocol campaign</b> below strings eight cases into one shift under a
+      cumulative dose budget. <b>Phase / dark-field</b> adds grating-interferometry
+      channels: electron-density (phase) and microstructure (dark-field) images
+      from the same acquisition as absorption. <b>Learned PnP</b> adds a tiny CNN
+      denoiser trained inside the lab on synthetic low-dose scans — strongest
+      denoiser here in distribution, and a measured lesson in what learned
+      priors do to structures they never saw (try the metal hip).
+      <b>4D cone-beam</b> adds respiratory gating: a breathing lung tumour,
+      phase-binned FDK, and the ITV margin radiotherapy actually treats.
+      <b>v0.4</b> is the campaign + phase/dark-field + learned PnP + 4D
+      cone-beam + longitudinal tube-current modulation with organ-dose
+      proxies.</p>
+  </div>
+  <span class="badge" id="badge">core: starting…</span>
+</header>
+
+<!-- ===================== MODE TABS ===================== -->
+<section class="panel" style="padding:10px 16px">
+  <div class="toolbar">
+    <div class="group"><label><b>Mode</b></label>
+      <div class="seg" id="segMode">
+        <button data-v="0" class="on">2D slice</button>
+        <button data-v="1">Dual-energy</button>
+        <button data-v="2">Cone-beam 3D</button>
+        <button data-v="3">Helical</button>
+        <button data-v="4">Perfusion</button>
+        <button data-v="5">Photon-counting</button>
+        <button data-v="6">Cardiac</button>
+        <button data-v="7">Tube-current mod.</button>
+        <button data-v="9">Phase / dark-field</button>
+        <button data-v="10">4D cone-beam</button>
+      </div>
+    </div>
+    <span class="val" id="modeNote" style="color:var(--muted);font-size:12.5px"></span>
+  </div>
+</section>
+
+<!-- ===================== STAGE ===================== -->
+<div class="stage">
+  <figure>
+    <figcaption><span id="capPhantom">Phantom</span> <span class="sub" id="capPhantomSub">ground truth, HU — what is really there</span></figcaption>
+    <canvas id="cvPhantom" width="128" height="128"></canvas>
+    <div class="axisrow"><span id="phantomInfo">—</span><span>HU</span></div>
+  </figure>
+  <figure>
+    <figcaption><span id="capSino">Sinogram</span> <span class="sub" id="capSinoSub">Radon transform p(θ, s) = −ln(I/I₀)</span></figcaption>
+    <canvas id="cvSino" width="256" height="180"></canvas>
+    <div class="axisrow"><span>← detector s →</span><span id="sinoInfo">angle θ ↓</span></div>
+  </figure>
+  <figure>
+    <figcaption><span id="capRecon">Reconstruction</span> <span class="sub" id="capReconSub">hover to read pixel HU</span></figcaption>
+    <canvas id="cvRecon" width="128" height="128"></canvas>
+    <div class="axisrow"><span id="reconInfo">—</span><span>HU</span></div>
+  </figure>
+  <figure>
+    <figcaption><span id="capDiff">Difference</span> <span class="sub" id="capDiffSub">reconstruction − phantom, diverging scale</span></figcaption>
+    <canvas id="cvDiff" width="128" height="128"></canvas>
+    <div class="axisrow"><span style="color:#60a5fa">− too low</span><span id="diffScale">±— HU</span><span style="color:#f87171">too high +</span></div>
+  </figure>
+</div>
+
+<div class="statusbar">
+  <span id="status">initialising core…</span>
+  <span id="hoverReadout">recon pixel: —</span>
+  <span id="busy">● computing…</span>
+</div>
+
+<!-- ===================== EXTRA VIEWS (v0.2 modes) ===================== -->
+<div class="stage" id="extraStage" style="display:none;grid-template-columns:repeat(3,1fr)">
+  <figure id="figExtra1">
+    <figcaption><span id="capExtra1">Extra 1</span> <span class="sub" id="capExtra1Sub"></span></figcaption>
+    <canvas id="cvExtra1" width="128" height="128"></canvas>
+    <div class="axisrow"><span id="extra1Info">—</span><span id="extra1Unit"></span></div>
+  </figure>
+  <figure id="figExtra2">
+    <figcaption><span id="capExtra2">Extra 2</span> <span class="sub" id="capExtra2Sub"></span></figcaption>
+    <canvas id="cvExtra2" width="128" height="128"></canvas>
+    <div class="axisrow"><span id="extra2Info">—</span><span id="extra2Unit"></span></div>
+  </figure>
+  <figure id="figExtra3">
+    <figcaption><span id="capExtra3">Extra 3</span> <span class="sub" id="capExtra3Sub"></span></figcaption>
+    <canvas id="cvExtra3" width="128" height="128"></canvas>
+    <div class="axisrow"><span id="extra3Info">—</span><span id="extra3Unit"></span></div>
+  </figure>
+</div>
+
+<!-- ===================== WINDOW / LEVEL ===================== -->
+<section class="panel">
+  <h2>Display window <span class="hint">— windowing only remaps grey levels; it does not change the data</span></h2>
+  <div class="toolbar">
+    <div class="group">
+      <label for="wlWidth">Width</label>
+      <input type="range" id="wlWidth" min="1" max="2000" step="1" value="400">
+      <span class="val" id="wlWidthVal">400 HU</span>
+    </div>
+    <div class="group">
+      <label for="wlLevel">Level</label>
+      <input type="range" id="wlLevel" min="-500" max="1000" step="1" value="40">
+      <span class="val" id="wlLevelVal">40 HU</span>
+    </div>
+    <div class="group" id="wlPresets">
+      <button data-w="80" data-l="40">Brain W80 L40</button>
+      <button data-w="400" data-l="40">Soft tissue W400 L40</button>
+      <button data-w="1500" data-l="-600">Lung W1500 L−600</button>
+      <button data-w="2000" data-l="400">Bone W2000 L400</button>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== GANTRY / ACQUIRE ===================== -->
+<section class="panel">
+  <h2>Gantry acquisition <span class="hint">— watch the image emerge view by view</span></h2>
+  <div class="acquire">
+    <canvas id="cvGantry" width="360" height="360"></canvas>
+    <div>
+      <p class="note">Press <b>▶ Acquire</b> and the gantry rotates, adding one projection at a time;
+        the sinogram fills row by row and the reconstruction sharpens as angular coverage grows.
+        Early on you see streaks along the few measured directions — each new view constrains the
+        image a little more. Try it again with <b>filter = None</b>: plain back-projection smears
+        every point into a <code>1/r</code> blur halo, which is exactly what the ramp filter exists to undo.
+        Stop mid-scan to see a limited-angle reconstruction.</p>
+      <div class="btnrow">
+        <button class="primary" id="btnAcquire">▶ Acquire</button>
+        <button id="btnStop" disabled>■ Stop / reset</button>
+      </div>
+      <div id="gantryInfo">gantry parked — full data set</div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== CONTROLS ===================== -->
+<div class="controls">
+  <section class="panel">
+    <h2>Phantom</h2>
+    <div class="ctl">
+      <label for="selPhantom"><span>Test object</span></label>
+      <select id="selPhantom">
+        <option value="0">Shepp–Logan</option>
+        <option value="1" selected>Head — brain + lesion</option>
+        <option value="2">Thorax</option>
+        <option value="3">Calibration disk + inserts</option>
+        <option value="4">Pelvis + metal hip</option>
+        <option value="5">Spectral — iodine + gadolinium</option>
+      </select>
+      <div class="desc" id="phantomDesc"></div>
+    </div>
+    <div class="ctl">
+      <label><span>Snapshot compare</span></label>
+      <div class="snaprow">
+        <button id="btnSnapshot">📷 Snapshot</button>
+        <div id="snapshotBox">
+          <canvas id="cvSnap" width="128" height="128"></canvas>
+          <div>
+            <div id="snapInfo"></div>
+            <button id="btnClearSnap" style="margin-top:6px">Clear snapshot</button>
+          </div>
+        </div>
+      </div>
+      <div class="desc">Freeze the current reconstruction, change a knob, and read ΔRMSE / Δdose against it.</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Acquisition</h2>
+    <div class="ctl">
+      <label><span>Geometry</span></label>
+      <div class="seg" id="segGeometry">
+        <button data-v="0">Parallel-beam</button><button data-v="1" class="on">Fan-beam</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label for="inViews"><span>Views (projection angles)</span><span class="val" id="valViews"></span></label>
+      <input type="range" id="inViews" min="12" max="360" step="1" value="180">
+    </div>
+    <div class="ctl">
+      <label for="inRays"><span>Detectors per view</span><span class="val" id="valRays"></span></label>
+      <input type="range" id="inRays" min="64" max="320" step="1" value="256">
+    </div>
+    <div class="ctl">
+      <label for="inRange"><span>Angular range</span><span class="val" id="valRange"></span></label>
+      <input type="range" id="inRange" min="90" max="360" step="1" value="360">
+    </div>
+    <div class="ctl">
+      <label for="inKvp"><span>Tube voltage</span><span class="val" id="valKvp"></span></label>
+      <input type="range" id="inKvp" min="70" max="140" step="10" value="120">
+    </div>
+    <div class="ctl">
+      <label><span>Spectrum</span></label>
+      <div class="seg" id="segMono">
+        <button data-v="0" class="on">Polychromatic (real)</button><button data-v="1">Monoenergetic (ideal)</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label for="inI0"><span>Photon flux / dose — I₀ per ray</span><span class="val" id="valI0"></span></label>
+      <input type="range" id="inI0" min="3" max="7" step="0.1" value="5.3">
+      <div class="desc" id="doseReadout" style="min-height:16px"></div>
+    </div>
+    <div class="ctl">
+      <label for="selMotion"><span>Patient motion</span></label>
+      <select id="selMotion">
+        <option value="0" selected>None — patient holds still</option>
+        <option value="1">Slow drift</option>
+        <option value="2">Sudden shift mid-scan</option>
+        <option value="3">Breathing (periodic)</option>
+      </select>
+    </div>
+    <div class="ctl">
+      <label for="inMotion"><span>Motion amplitude</span><span class="val" id="valMotion"></span></label>
+      <input type="range" id="inMotion" min="0" max="10" step="0.5" value="0">
+    </div>
+    <div class="ctl">
+      <label for="inScatter"><span>Scatter fraction</span><span class="val" id="valScatter"></span></label>
+      <input type="range" id="inScatter" min="0" max="0.6" step="0.05" value="0">
+    </div>
+    <div class="checkrow">
+      <label for="chkScorr">Scatter correction (kernel)</label>
+      <input type="checkbox" id="chkScorr">
+    </div>
+    <div class="ctl">
+      <label for="inBowtie"><span>Bowtie filter strength</span><span class="val" id="valBowtie"></span></label>
+      <input type="range" id="inBowtie" min="0" max="0.9" step="0.1" value="0">
+      <div class="desc">Cuts fluence at the detector edges where the patient is thin:
+        dose falls, centre noise unchanged.</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Reconstruction</h2>
+    <div class="ctl">
+      <label><span>Method</span></label>
+      <div class="seg" id="segMethod">
+        <button data-v="0" class="on">FBP</button><button data-v="1">SART</button><button data-v="2">TV (ASD-POCS)</button><button data-v="3">MBIR</button><button data-v="4">Learned PnP</button>
+      </div>
+    </div>
+    <div id="fbpControls">
+      <div class="ctl">
+        <label for="selFilter"><span>Reconstruction filter</span></label>
+        <select id="selFilter">
+          <option value="0">None — plain back-projection</option>
+          <option value="1">Ram–Lak (pure ramp)</option>
+          <option value="2" selected>Shepp–Logan</option>
+          <option value="3">Hann</option>
+          <option value="4">Cosine</option>
+        </select>
+      </div>
+      <div class="ctl">
+        <label for="inCutoff"><span>Filter cutoff</span><span class="val" id="valCutoff"></span></label>
+        <input type="range" id="inCutoff" min="0.1" max="1" step="0.05" value="1">
+      </div>
+    </div>
+    <div id="sartControls" style="display:none">
+      <div class="ctl">
+        <label for="inIter"><span id="iterLabel">SART iterations</span><span class="val" id="valIter"></span></label>
+        <input type="range" id="inIter" min="1" max="50" step="1" value="15">
+      </div>
+      <div class="ctl">
+        <label for="inPrior"><span id="priorLabel">Smoothing-prior strength</span><span class="val" id="valPrior"></span></label>
+        <input type="range" id="inPrior" min="0" max="0.6" step="0.01" value="0.15">
+      </div>
+    </div>
+    <div class="checkrow">
+      <label for="chkMar">Metal-artifact reduction (MAR)</label>
+      <input type="checkbox" id="chkMar">
+    </div>
+    <div class="checkrow">
+      <label for="chkBhc">Beam-hardening correction (BHC)</label>
+      <input type="checkbox" id="chkBhc">
+    </div>
+    <div class="checkrow">
+      <label for="chkMocomp">Motion compensation (from sinogram)</label>
+      <input type="checkbox" id="chkMocomp">
+    </div>
+    <div class="desc" id="mocompInfo" style="min-height:16px"></div>
+    <div class="ctl">
+      <label for="selGrid"><span>Reconstruction grid</span></label>
+      <select id="selGrid">
+        <option value="96">96 × 96 (fast)</option>
+        <option value="128" selected>128 × 128</option>
+        <option value="160">160 × 160 (fine)</option>
+      </select>
+    </div>
+    <div class="ctl">
+      <label><span>Noise realisation</span><span class="val" id="seedVal"></span></label>
+      <button id="btnSeed" style="width:100%">🎲 New noise (next seed)</button>
+      <div class="desc">Same settings, fresh Poisson noise — check whether a “lesion” survives a re-scan.</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelDE" style="display:none">
+    <h2>Dual-energy</h2>
+    <div class="ctl">
+      <label for="inKvpLow"><span>Low tube voltage</span><span class="val" id="valKvpLow"></span></label>
+      <input type="range" id="inKvpLow" min="70" max="110" step="10" value="80">
+    </div>
+    <div class="ctl">
+      <label for="inKvpHigh"><span>High tube voltage</span><span class="val" id="valKvpHigh"></span></label>
+      <input type="range" id="inKvpHigh" min="110" max="150" step="10" value="140">
+    </div>
+    <div class="ctl">
+      <label for="inVmi"><span>Virtual monoenergetic energy</span><span class="val" id="valVmi"></span></label>
+      <input type="range" id="inVmi" min="40" max="140" step="5" value="70">
+      <div class="desc">Low keV: iodine contrast explodes, noise follows. ~70 keV is the quiet optimum.</div>
+    </div>
+    <div class="ctl">
+      <label><span>Main view</span></label>
+      <div class="seg" id="segDeView">
+        <button data-v="0" class="on">VMI</button><button data-v="1">Iodine map</button><button data-v="2">Water map</button>
+      </div>
+    </div>
+    <div class="desc">Dose is split between the two acquisitions. Two-material
+      (water/iodine) decomposition: bone leaks into the iodine map — no bone basis.</div>
+  </section>
+
+  <section class="panel" id="panelCone" style="display:none">
+    <h2>Cone-beam 3D</h2>
+    <div class="ctl">
+      <label for="inCone"><span>Cone half-angle</span><span class="val" id="valCone"></span></label>
+      <input type="range" id="inCone" min="3" max="15" step="1" value="10">
+    </div>
+    <div class="ctl">
+      <label for="inSliceZ"><span>Axial slice z</span><span class="val" id="valSliceZ"></span></label>
+      <input type="range" id="inSliceZ" min="-0.45" max="0.45" step="0.05" value="0">
+      <div class="desc">FDK is exact only at z=0. Slide off-centre: the matched spheres
+        (z=0 vs z=+0.35) and Defrise discs at z=±0.30 lose HU — Feldkamp incompleteness.</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelHelical" style="display:none">
+    <h2>Helical scan</h2>
+    <div class="ctl">
+      <label for="inPitch"><span>Pitch</span><span class="val" id="valPitch"></span></label>
+      <input type="range" id="inPitch" min="0.4" max="2" step="0.1" value="1">
+    </div>
+    <div class="ctl">
+      <label><span>z-interpolation</span></label>
+      <div class="seg" id="segHInterp">
+        <button data-v="0" class="on">180LI</button><button data-v="1">360LI</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label for="inSliceMm"><span>Nominal slice width</span><span class="val" id="valSliceMm"></span></label>
+      <input type="range" id="inSliceMm" min="1" max="10" step="1" value="5">
+    </div>
+    <div class="ctl">
+      <label for="inSliceZH"><span>Slice z</span><span class="val" id="valSliceZH"></span></label>
+      <input type="range" id="inSliceZH" min="-0.45" max="0.45" step="0.05" value="0">
+      <div class="desc">Try z=0.30 (the disc) at pitch 2: windmill artifacts.
+        Higher pitch = faster + broader slice profile (SSP plot) + more over-ranging dose.</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelPerf" style="display:none">
+    <h2>Perfusion</h2>
+    <div class="ctl">
+      <label><span>Parameter map</span></label>
+      <div class="seg" id="segPerfView">
+        <button data-v="0" class="on">CBF</button><button data-v="1">CBV</button><button data-v="2">MTT</button><button data-v="3">Frame</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label for="inPerfTime"><span>Frame time</span><span class="val" id="valPerfTime"></span></label>
+      <input type="range" id="inPerfTime" min="0" max="59" step="1" value="20">
+    </div>
+    <div class="btnrow">
+      <button id="btnPerfPlay">▶ Play bolus</button>
+    </div>
+    <div class="desc">60 frames, 1 s apart. Left territory is ischemic (penumbra + core,
+      delayed arrival). Dose per frame is set by I₀ — watch the CBF deficit wash out as dose falls.</div>
+  </section>
+
+  <section class="panel" id="panelPCD" style="display:none">
+    <h2>Photon-counting detector</h2>
+    <div class="ctl">
+      <label><span>Energy bins</span></label>
+      <div class="seg" id="segPcdBins">
+        <button data-v="2">2 bins</button><button data-v="3">3 bins</button><button data-v="4" class="on">4 bins</button>
+      </div>
+      <div class="desc">First threshold sits at the gadolinium K-edge (50.2 keV):
+        bins below/above the edge separate gadolinium from iodine.</div>
+    </div>
+    <div class="ctl">
+      <label><span>Main view</span></label>
+      <div class="seg" id="segPcdView">
+        <button data-v="0" class="on">Optimal weighting</button><button data-v="1">Iodine map</button><button data-v="2">Gadolinium map</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label for="inChargeSharing"><span>Charge sharing</span><span class="val" id="valChargeSharing"></span></label>
+      <input type="range" id="inChargeSharing" min="0" max="0.5" step="0.05" value="0">
+      <div class="desc">Fraction of events recorded one bin too low. Uncorrected —
+        watch quantification collapse.</div>
+    </div>
+    <div class="ctl">
+      <label for="inPileup"><span>Pulse pileup</span><span class="val" id="valPileup"></span></label>
+      <input type="range" id="inPileup" min="0" max="1" step="0.1" value="0">
+      <div class="desc">Count-rate loss, worst where flux is highest (air / lung).</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelCardiac" style="display:none">
+    <h2>Cardiac gating</h2>
+    <div class="ctl">
+      <label for="inHeartRate"><span>Heart rate</span><span class="val" id="valHeartRate"></span></label>
+      <input type="range" id="inHeartRate" min="45" max="110" step="1" value="70">
+      <div class="desc">Systole lasts ~0.3 s at any rate — faster heart, shorter quiet window.</div>
+    </div>
+    <div class="ctl">
+      <label for="inGatePhase"><span>Gate centre (% of R–R)</span><span class="val" id="valGatePhase"></span></label>
+      <input type="range" id="inGatePhase" min="0" max="95" step="5" value="75">
+    </div>
+    <div class="ctl">
+      <label for="inGateWidth"><span>Gate width (% of R–R)</span><span class="val" id="valGateWidth"></span></label>
+      <input type="range" id="inGateWidth" min="5" max="100" step="5" value="15">
+      <div class="desc">Narrow gate = frozen heart, fewer views, more noise.
+        Retrospective dose is full; prospective would scale with width.</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelPhase" style="display:none">
+    <h2>Phase-contrast / dark-field</h2>
+    <div class="ctl">
+      <label for="inEmphysema"><span>Lung microstructure — emphysema</span><span class="val" id="valEmphysema"></span></label>
+      <input type="range" id="inEmphysema" min="0" max="1" step="0.05" value="0">
+      <div class="desc">0 = healthy alveoli, 1 = severe alveolar destruction.
+        Dark-field signal collapses as the microstructure that scatters
+        is destroyed — while absorption lung HU barely moves (density is
+        held fixed here to isolate the microstructure effect).</div>
+    </div>
+    <div class="ctl">
+      <label for="inVisibility"><span>Grating fringe visibility V₀</span><span class="val" id="valVisibility"></span></label>
+      <input type="range" id="inVisibility" min="0.05" max="0.6" step="0.01" value="0.3">
+      <div class="desc">Phase and dark-field noise scale as 1/(V₀·√N):
+        poor fringe visibility (grating quality, spectrum, scatter)
+        taxes both grating channels, not absorption.</div>
+    </div>
+    <div class="desc"><b>Phenomenological grating model:</b> the three retrieved
+      signals (absorption, differential phase, visibility loss) are modelled
+      directly — no Talbot carpet, phase stepping or wrapping. The cartilage
+      nodule in the chest wall is near-muscle in attenuation (+12 HU) but
+      +6.5% in electron density: invisible in absorption, clear in phase.
+      Parallel-beam model (geometry control ignored, as in cardiac mode);
+      SART/TV/MBIR/Learned PnP apply to the absorption channel, phase/dark-field use FBP.</div>
+  </section>
+
+  <section class="panel" id="panel4D" style="display:none">
+    <h2>4D cone-beam — respiratory gating</h2>
+    <div class="ctl">
+      <label for="inRespAmp"><span>Breathing amplitude (peak)</span><span class="val" id="valRespAmp"></span></label>
+      <input type="range" id="inRespAmp" min="0" max="20" step="1" value="10">
+      <div class="desc">Peak displacement from mid-position; the tumour travels
+        twice this, mostly superior–inferior (AP motion is 0.35×). 0 = breath-hold control.</div>
+    </div>
+    <div class="ctl">
+      <label><span>Respiratory phase bins</span></label>
+      <div class="seg" id="segRespBins">
+        <button data-v="4">4 bins</button><button data-v="6" class="on">6 bins</button><button data-v="8">8 bins</button><button data-v="10">10 bins</button>
+      </div>
+      <div class="desc">More bins = less motion inside each bin, but fewer views per
+        bin from the same scan: sharper phase, worse sparse-view streaks. Dose is
+        counted once for the whole rotation — binning costs views, not dose.</div>
+    </div>
+    <div class="ctl">
+      <label for="inRespPhase"><span>Selected phase</span><span class="val" id="valRespPhase"></span></label>
+      <input type="range" id="inRespPhase" min="0" max="95" step="5" value="25">
+      <div class="desc">25% = peak inspiration, 75% = peak expiration in this model.
+        The main image is the gated bin containing this phase; truth is drawn at
+        that bin's centre phase.</div>
+    </div>
+    <div class="ctl">
+      <label for="inSliceZ4D"><span>Axial slice z</span><span class="val" id="valSliceZ4D"></span></label>
+      <input type="range" id="inSliceZ4D" min="-0.3" max="0.3" step="0.025" value="0.05">
+      <div class="desc">Coronal extras cut through the tumour, where the breathing
+        motion lives. The ITV/MIP panel is the union over all phase bins — the
+        volume radiotherapy must treat to cover the tumour all cycle, vs the
+        single-phase GTV. Margin is not free: it is healthy lung irradiated.</div>
+    </div>
+  </section>
+
+  <section class="panel" id="panelTCM" style="display:none">
+    <h2>Tube-current modulation</h2>
+    <div class="ctl">
+      <label for="inTcm"><span>Angular modulation strength</span><span class="val" id="valTcm"></span></label>
+      <input type="range" id="inTcm" min="0" max="1" step="0.1" value="0.8">
+      <div class="desc">mA follows scout attenuation per angle; mean mA = 1, so dose
+        is unchanged — photons move to the views that need them.</div>
+    </div>
+    <div class="ctl">
+      <label for="inTcmLong"><span>Longitudinal (z) modulation</span><span class="val" id="valTcmLong"></span></label>
+      <input type="range" id="inTcmLong" min="0" max="1" step="0.1" value="0.5">
+      <div class="desc">0 = single-slice angular TCM on the selected phantom.
+        Above 0: a 16-slice head→neck→thorax→abdomen→pelvis stack — the scout
+        attenuation S(z) moves dose from thin neck/thorax slices to thick
+        abdomen/pelvis/head slices at matched total dose (mean mA = 1).
+        Fixed vs angular-only vs full TCM are compared live; FBP only,
+        grid/views/rays capped for interactivity.</div>
+    </div>
+    <div class="ctl">
+      <label for="inTcmSlice"><span>Stack slice shown</span><span class="val" id="valTcmSlice"></span></label>
+      <input type="range" id="inTcmSlice" min="0" max="15" step="1" value="6">
+      <div class="desc">Which stack slice the main images show (lens = slice 1,
+        thyroid = 2, breast = 5–6). Organ values are relative proxies
+        (angle × slice proximity weighted mA), not dosimetry.</div>
+    </div>
+    <div class="ctl">
+      <label for="inOrganSparing"><span>Organ-based sparing (anterior)</span><span class="val" id="valOrganSparing"></span></label>
+      <input type="range" id="inOrganSparing" min="0" max="1" step="0.1" value="0">
+      <div class="desc">Cut current while the source is in front of a superficial
+        organ (lens/thyroid/breast slices in stack mode), compensate from
+        behind and from other slices.</div>
+    </div>
+  </section>
+</div>
+
+<!-- ===================== METRICS ===================== -->
+<div class="metrics">
+  <div class="card score">
+    <div class="name">Score</div>
+    <div class="big" id="mScore">—</div>
+    <div id="scoreStars"></div>
+    <div class="cap" id="mScoreSub">overall quality vs. dose</div>
+  </div>
+  <div class="card"><div class="name" id="nameRmse">RMSE</div><div class="big" id="mRmse">—</div>
+    <div class="cap" id="capRmse">error vs. ground truth — lower is truer</div></div>
+  <div class="card"><div class="name" id="nameNoise">Noise</div><div class="big" id="mNoise">—</div>
+    <div class="cap" id="mNoiseSub">grain in uniform tissue</div></div>
+  <div class="card"><div class="name" id="nameCnr">Lesion CNR</div><div class="big" id="mCnr">—</div>
+    <div class="cap" id="mCnrSub">contrast-to-noise — ≳3 is detectable</div></div>
+  <div class="card"><div class="name">Dose</div><div class="big" id="mDose">—</div>
+    <div class="cap" id="mDoseSub">what the patient pays</div></div>
+  <div class="card"><div class="name" id="nameStreak">Streak index</div><div class="big" id="mStreak">—</div>
+    <div class="cap" id="capStreak">metal / photon-starvation streaks</div></div>
+  <div class="card"><div class="name" id="nameCupping">Cupping</div><div class="big" id="mCupping">—</div>
+    <div class="cap" id="capCupping">beam-hardening dip in the middle</div></div>
+  <div class="card"><div class="name" id="nameEdge">Edge width</div><div class="big" id="mEdge">—</div>
+    <div class="cap" id="capEdge">sharpness — smaller is crisper</div></div>
+</div>
+
+<!-- ===================== PLOTS ===================== -->
+<div class="plots">
+  <figure>
+    <figcaption>Centre-row profile <span class="sub">HU across the middle of the image</span></figcaption>
+    <canvas id="cvProfile" width="520" height="360"></canvas>
+    <div class="legend"><span class="sw" style="background:#8fa6c2"></span>phantom<span class="sw" style="background:#22d3ee"></span>reconstruction</div>
+  </figure>
+  <figure>
+    <figcaption>X-ray spectrum <span class="sub">photon energy distribution at the tube</span></figcaption>
+    <canvas id="cvSpectrum" width="520" height="360"></canvas>
+    <div class="legend" id="spectrumInfo">—</div>
+  </figure>
+  <figure>
+    <figcaption>Filter response <span class="sub">gain vs. spatial frequency (0 → Nyquist)</span></figcaption>
+    <canvas id="cvFilter" width="520" height="360"></canvas>
+    <div class="legend" id="filterInfo">—</div>
+  </figure>
+  <figure>
+    <figcaption>RMSE vs. iteration <span class="sub">SART convergence</span></figcaption>
+    <canvas id="cvRmse" width="520" height="360"></canvas>
+    <div class="legend" id="rmseInfo">—</div>
+  </figure>
+  <figure id="figCurve2" style="display:none">
+    <figcaption><span id="capCurve2">Curve</span> <span class="sub" id="capCurve2Sub"></span></figcaption>
+    <canvas id="cvCurve2" width="520" height="360"></canvas>
+    <div class="legend" id="curve2Info">—</div>
+  </figure>
+</div>
+
+
+<!-- ===================== DICOM ===================== -->
+<section class="panel">
+  <h2>DICOM export / import <span class="hint">— Explicit VR Little Endian subset; untested against Romexis — opening the exported file there is the real test</span></h2>
+  <div class="toolbar">
+    <div class="group">
+      <button id="btnDicomExport">⬇ Export reconstruction (.dcm)</button>
+    </div>
+    <div class="group">
+      <label for="fileDicom">Import a DICOM slice:</label>
+      <input type="file" id="fileDicom" accept=".dcm,application/dicom">
+    </div>
+    <span class="val" id="dicomInfo" style="color:var(--muted);font-size:12.5px"></span>
+  </div>
+</section>
+
+<!-- ===================== PROTOCOL CAMPAIGN ===================== -->
+<section class="panel">
+  <h2>Protocol campaign <span class="hint">— a shift in the CT suite: 8 cases, one cumulative dose budget.
+    Patient factors are forced by the core (the child keeps breathing, the heart stays at 95 bpm);
+    the protocol is yours. Tune until the live grade passes, then <b>Scan</b> to commit the case.
+    Overspend one case and you must save on another. Cardiac dose is charged prospectively
+    (full dose × gate width). Cardiac / photon-counting previews can take a few seconds.</span></h2>
+  <div class="chgrid" id="campButtons">
+    <button data-case="0">1 · Lung screening</button>
+    <button data-case="1">2 · Stroke perfusion</button>
+    <button data-case="2">3 · Calcium 95 bpm</button>
+    <button data-case="3">4 · Metal hip</button>
+    <button data-case="4">5 · Restless child</button>
+    <button data-case="5">6 · Iodine quantification</button>
+    <button data-case="6">7 · K-edge separation</button>
+    <button data-case="7">8 · TCM pelvis</button>
+  </div>
+  <div id="campaignBrief">Pick a case to start the shift. Each case starts from a generic
+    default protocol — usually too much dose, sometimes the wrong tool. The core scores every
+    preview live: metric vs gate, quality ratio q (≥1 passes, ≥1.25 can be excellent),
+    charged dose vs the case's budget share.</div>
+  <div class="btnrow">
+    <button class="primary" id="btnCampScan" disabled>▶ Scan — commit this protocol</button>
+    <button id="btnCampRestart">↺ Restart shift</button>
+    <button id="btnCampExit" disabled>✕ Exit campaign</button>
+  </div>
+  <div id="campaignStatus"></div>
+  <div id="campaignSummary"></div>
+</section>
+
+<!-- ===================== CHALLENGE MODE ===================== -->
+<section class="panel">
+  <h2>Challenge mode <span class="hint">— clinical trade-offs, scored live. The constraint is part of the goal: you may not simply turn the dose up or the motion off.</span></h2>
+  <div class="chgrid" id="chButtons">
+    <button data-ch="lowdose">🩻 Low-dose screening</button>
+    <button data-ch="metal">🦿 Metal hip</button>
+    <button data-ch="restless">😖 Restless patient</button>
+    <button data-ch="sparse">⚡ Sparse-view fast scan</button>
+    <button data-ch="deiodine">🧪 Dual-energy iodine</button>
+    <button data-ch="stroke">🧠 Stroke perfusion</button>
+    <button data-ch="kedge">⚛️ K-edge separation</button>
+    <button data-ch="cardiac">❤️ Freeze the heart</button>
+    <button data-ch="tcm">🎛️ Dose modulation</button>
+    <button data-ch="" id="btnClearChallenge">✕ Clear challenge</button>
+  </div>
+  <div id="challengeGoal">Pick a scenario. It sets up the scanner; you find settings that meet the goal.
+    Hints are in the goal text — the metrics and score above judge you.</div>
+  <div id="challengeVerdict"></div>
+</section>
+
+<!-- ===================== EXPLAINER ===================== -->
+<section class="panel">
+  <h2>What am I seeing?</h2>
+  <div class="explain">
+    <div>
+      <h3>The Radon transform &amp; the sinogram</h3>
+      <p>Each detector ray measures how much the beam was attenuated along a straight line:
+        <code>p = −ln(I/I₀) = ∫ μ dl</code>. One gantry angle gives one projection; rotating the
+        gantry and stacking the projections gives the sinogram. A single bright point in the patient
+        traces a sine wave through it — hence the name. Reconstruction is the inverse problem:
+        recover the attenuation map μ(x, y), reported as Hounsfield units
+        (<code>HU = 1000·(μ−μ<sub>water</sub>)/μ<sub>water</sub></code>, so water = 0, air ≈ −1000).</p>
+      <h3>Why filtering? The ramp</h3>
+      <p>Simply smearing each projection back along its rays (plain back-projection, filter = None)
+        blurs every point into a <code>1/r</code> halo: low spatial frequencies are massively
+        over-represented. The fix is to filter each projection first with a ramp, <code>|f|</code>,
+        which exactly cancels that blur — filtered back-projection. But the ramp also amplifies
+        high-frequency noise, so practical filters (Shepp–Logan, Hann, cosine) roll the ramp off
+        before Nyquist, and the cutoff slider trades sharpness against grain directly.</p>
+    </div>
+    <div>
+      <h3>Parallel-beam vs. fan-beam</h3>
+      <p>In parallel-beam geometry every ray in a projection travels in the same direction, as if
+        the source were infinitely far away. A real scanner has a point source and a detector arc:
+        a fan. Fan-beam data samples the Radon transform on a different grid and needs geometric
+        weighting (rays through the centre count differently from edge rays), but it is what
+        clinical CT actually acquires — switch geometry and compare the sinograms.</p>
+      <h3>Iterative reconstruction (SART)</h3>
+      <p>SART starts from a blank image, forward-projects it, compares with the measured sinogram,
+        and back-projects the correction — repeatedly. Because it models the acquisition instead
+        of inverting it in one analytic step, it copes far better with sparse views, limited angle
+        and noise, especially with a smoothing prior. The price is compute: watch the RMSE-vs-iteration
+        curve flatten as it converges.</p>
+    </div>
+    <div>
+      <h3>Dose vs. noise</h3>
+      <p>Detectors count photons, and counting is Poisson: relative noise falls as
+        <code>1/√N</code>. So image noise ∝ <code>1/√dose</code> — halving the noise costs four
+        times the dose. That square root is the whole low-dose game: claw quality back with a
+        gentler filter, a stronger prior or SART instead of photons. The predicted-noise readout
+        under the Noise card is that theory, next to the measured grain.</p>
+      <h3>Beam hardening, metal, motion, limited angle</h3>
+      <p>A real tube emits a spectrum, not one energy. Soft photons are absorbed first, so the beam
+        “hardens” along long paths and the centre of a uniform object reconstructs too low —
+        cupping. BHC corrects the average effect; a monoenergetic beam would not harden at all.
+        Metal is worse: rays through a hip prosthesis arrive photon-starved, and their inconsistent
+        values streak across the image — MAR discards/interpolates those rays. Motion makes
+        projections mutually inconsistent (blurring, double edges, streaks), and scanning less than
+        ~180° leaves some edge orientations simply unmeasured. All four are the same lesson:
+        reconstruction assumes the data came from one static object, and punishes every lie.</p>
+    </div>
+    <div>
+      <h3>Dual-energy / spectral CT</h3>
+      <p>Scan the same slice with two spectra (80 and 140 kVp, dose split between them) and each
+        pixel gives two equations. With water and iodine as basis materials you can solve for how
+        much of each is present: an <b>iodine map</b> in mg/mL, a virtual non-contrast water map, and
+        <b>virtual monoenergetic images</b> at any energy — low keV boosts iodine contrast (watch the
+        tumour at 40 keV) at the cost of noise. The catch is in the cards: decomposition amplifies
+        noise ~2.4×, and with only two basis materials bone leaks into the iodine map. Wider kVp
+        separation = better conditioning.</p>
+      <h3>Cone-beam 3D + Feldkamp (FDK)</h3>
+      <p>A flat-panel detector and a cone of rays reconstruct a whole volume in one rotation — CBCT.
+        Feldkamp's algorithm is FBP generalised row by row, and it is exact only in the central
+        plane: a circular source trajectory never measures the Radon data needed off-plane
+        (Tuy's condition). Slide z away from 0 and watch the matched spheres and Defrise discs
+        lose HU. Bigger cone angle = more coverage, worse incompleteness artifacts.</p>
+    </div>
+    <div>
+      <h3>TV / compressed sensing</h3>
+      <p>Most anatomy is piecewise-smooth: its gradient is sparse. ASD-POCS alternates a
+        data-consistency step (SART) with gradient descent on <b>total variation</b>, which removes
+        streaks and noise while preserving edges — unlike the blur prior, which trades both away.
+        At 45 views TV beats SART-blur on RMSE <i>and</i> edge width here. It is not magic at full
+        data: the bilinear projector mismatch eventually dominates, so modest iterations win.</p>
+      <h3>Scatter + bowtie</h3>
+      <p>Compton-scattered photons reach the detector at the wrong address, adding a broad,
+        smooth signal that depresses HU everywhere (shading) — kernel-based correction estimates
+        and subtracts it. The <b>bowtie filter</b> is the opposite trick: shape the beam to the
+        patient, cutting fluence where the body is thin. Dose falls ~23% at strength 0.7 here
+        while centre noise is unchanged, because centre rays keep full flux.</p>
+    </div>
+    <div>
+      <h3>Helical scanning + pitch</h3>
+      <p>Rotate continuously while the table slides: pitch = table feed per rotation ÷ collimation.
+        No view is exactly at the slice you want, so projections are z-interpolated — 180LI uses
+        conjugate rays half a rotation apart (sharper slice profile), 360LI the same ray a full
+        rotation apart. Higher pitch scans faster but broadens the slice sensitivity profile,
+        adds windmill artifacts near z-varying anatomy (try the disc at z=0.30, pitch 2), and
+        irradiates extra tissue at both ends: over-ranging.</p>
+      <h3>Perfusion CT</h3>
+      <p>Image the same slice every second while a contrast bolus passes. Tissue enhancement is
+        the arterial input function convolved with a residue function scaled by blood flow;
+        deconvolving (Tikhonov-regularised — the raw problem is brutally ill-posed) gives
+        <b>CBF</b>, <b>CBV</b> and <b>MTT = CBV/CBF</b> maps. The ischemic territory shows low CBF,
+        prolonged MTT and delayed arrival. Sixty frames at low dose each: frame noise, amplified
+        by deconvolution, is what washes the deficit out when you skimp on flux.</p>
+    </div>
+    <div>
+      <h3>Photon-counting + K-edge imaging</h3>
+      <p>An energy-integrating detector weights each photon by its energy — exactly backwards
+        for iodine contrast, which lives at low energy. A <b>photon-counting detector</b> sorts
+        photons into energy bins; optimally weighting the bins (matched filter) beats the EID at
+        the same dose, and with thresholds straddling an element's <b>K-absorption edge</b>
+        (gadolinium 50.2 keV) that element can be imaged separately from iodine — K-edge imaging.
+        The enemies are detector physics: <b>charge sharing</b> records events one bin too low and
+        destroys quantification, <b>pileup</b> loses counts where flux is highest. Both are
+        uncorrected here so you can watch them bite.</p>
+      <h3>MBIR — model-based iterative reconstruction</h3>
+      <p>Penalised weighted least squares: fit the measured projections with weights proportional
+        to detected counts (photon-starved rays through bone/metal are trusted less — something
+        FBP cannot express), plus an edge-preserving prior. Matched projector/adjoint pair,
+        ordered subsets, surrogate preconditioner. It is the statistical completion of the
+        FBP → SART → TV arc; its floor is the bilinear pixel model vs. the exact ellipse
+        acquisition, and polychromatic data still wants BHC first.</p>
+    </div>
+    <div>
+      <h3>Learned plug-and-play denoiser</h3>
+      <p>A tiny residual CNN (4 convolutional layers, 16 channels, ~4.9k
+        parameters — the whole network is smaller than this paragraph's
+        worth of code) trained <em>inside this lab</em>: <code>ct train</code>
+        generates randomised ellipse phantoms, simulates low-dose FBP
+        reconstructions with the same core, and trains the net by
+        hand-written backprop to predict the clean phantom. Plug-and-play
+        reconstruction alternates the CNN denoise step with a SART
+        data-consistency sweep, so the prior cannot drift too far from
+        the measured sinogram. The catch is the training distribution:
+        soft tissue, fat, bone and lung only — <b>no metal, no iodine
+        contrast, no motion, no scatter</b> in training. In distribution
+        (low-dose soft-tissue scans) it is the strongest denoiser here;
+        out of distribution it does what learned priors do — it
+        "corrects" the unfamiliar toward the familiar. Try the pelvis
+        metal hip without MAR: the prosthesis, never seen in training
+        and clamped to bone-like HU at the net's input, is partly erased,
+        and small unseen lesions can lose contrast. That failure is
+        measured by the validation anchors, not hidden — it is the
+        central safety lesson of learned reconstruction.</p>
+    </div>
+    <div>
+      <h3>Cardiac CT + gating</h3>
+      <p>The heart moves most in systole and rests in diastasis (~75% of the R–R interval).
+        <b>Retrospective gating</b> records the ECG with every view and reconstructs only from
+        views inside a phase window, gathered over many heartbeats. Narrow window: frozen
+        coronary, few views, noisy. Wrong phase or wide window: the calcified plaque smears and
+        the <b>Agatston calcium score</b> (area &gt;130 HU × density weight) drifts from truth.
+        Faster heart rate = shorter diastole = harder. Prospective gating would only irradiate
+        inside the window — dose scales with width.</p>
+      <h3>Tube-current modulation + motion compensation</h3>
+      <p>A scout view measures attenuation per angle; <b>TCM</b> spends photons where the patient
+        is thick and saves where thin — same dose, uniform noise, or same noise at lower dose.
+        <b>Organ-based TCM</b> additionally cuts current while the source faces a superficial
+        organ (breast, lens). <b>Longitudinal TCM</b> does the same along z: a scout
+        attenuation profile S(z) over a head-to-pelvis stack shifts dose from thin
+        neck/thorax slices to thick abdomen/pelvis slices — in this lab the big win is
+        noise <i>uniformity</i> along z (CV 0.27 → 0.13) and lower thyroid/breast organ
+        proxies, with a few percent mean-noise dose saving on top; over-modulating
+        (strength → 1) keeps uniformity but gives the mean-noise saving back.
+        <b>Motion compensation</b> here estimates per-view shifts from the
+        sinogram itself: the projection centre of mass must follow a cos/sin law for a static
+        object (Helgason–Ludwig), so the residual is the motion — no external tracker needed.</p>
+    </div>
+    <div>
+      <h3>4D cone-beam + respiratory gating</h3>
+      <p>A lung tumour rides the breathing cycle, mostly superior–inferior.
+        One slow gantry rotation (~2 min, ~29 breaths here) records projections
+        tagged with respiratory phase; sorting them into phase bins and running
+        FDK per bin freezes the tumour at each phase — at the price of
+        views-per-bin, so gated images streak. The ungated reconstruction uses
+        every view and smears the tumour along its path, peak HU collapsing.
+        Radiotherapy plans on the <b>ITV</b> (internal target volume: the union
+        of tumour positions over the cycle, shown as the MIP/union panel), not
+        the single-phase <b>GTV</b> — the ITV/GTV ratio card is the margin the
+        motion forces you to treat, healthy lung included. Gating, breath-hold
+        or tracking shrink that margin; more bins shrink intra-bin motion but
+        starve each bin of views. Dose here is one scan total: retrospective
+        sorting itself irradiates nothing extra.</p>
+    </div>
+    <div>
+      <h3>Phase-contrast + dark-field (grating interferometry)</h3>
+      <p>Absorption measures how many photons survive; a <b>Talbot–Lau grating
+        interferometer</b> also measures how the wavefront was bent. Phase stepping
+        an analyser grating retrieves three signals per ray: mean transmission
+        (absorption), fringe phase shift — the <b>differential phase</b>, proportional
+        to the detector-direction derivative of the projected electron density —
+        and fringe <b>visibility loss</b>, caused by small-angle scattering on
+        microstructure below the pixel size. Integrating the differential-phase
+        sinogram (equivalently, Hilbert-filter FBP) reconstructs an
+        <b>electron-density image</b>: soft tissues with almost identical attenuation
+        but different density — cartilage in muscle here — become visible, because
+        phase shift per unit density dwarfs absorption contrast at diagnostic
+        energies. The <b>dark-field image</b> reconstructs the scattering coefficient
+        ε from −ln(V/V₀): healthy lung, full of alveolar walls, scatters strongly;
+        emphysema destroys those walls, so the dark-field signal collapses while
+        the absorption HU barely changes — microstructure information no
+        attenuation image contains. The price is noise: both grating channels
+        degrade as 1/(V₀·√N) with fringe visibility V₀, so grating quality and
+        dose decide whether the extra contrast survives. The grating model here
+        is phenomenological — retrieved signals and their noise scaling, not a
+        wave-optical Talbot simulation.</p>
+    </div>
+  </div>
+</section>
+
+<footer>Rust core v0.4 · one codebase for browser (WASM) and Windows desktop · phantom images are the
+  validation anchor: every metric above is measured against known ground truth, not eyeballed.
+  <span id="anchorCount">102</span> validation anchors (<code>ct validate</code>).</footer>
+</div>
+
+<script>
+"use strict";
+const WASM_B64 = "__WASM_B64__";
+const $ = id => document.getElementById(id);
+const clamp = (v,a,b) => v<a?a:(v>b?b:v);
+const fmt = (v,d) => (v===null||v===undefined||!isFinite(v)) ? "—" : Number(v).toFixed(d===undefined?1:d);
+
+/* ================= state ================= */
+const S = {
+  phantom:1, geometry:1, method:0, views:180, rays:256, grid:128,
+  filter:2, cutoff:1.0, iterations:15, prior:0.15,
+  log10_i0:5.3, kvp:120, mono:0,
+  motion_mm:0, motion_type:0, range_deg:360,
+  mar:0, bhc:0, seed:1, views_used:0,
+  mode:0, kvp_low:80, kvp_high:140, vmi_kev:70, de_view:0,
+  cone_deg:10, slice_z:0, scatter_frac:0, scatter_corr:0, bowtie:0,
+  pitch:1.0, helical_interp:0, slice_mm:5,
+  perf_view:0, perf_time:20, mono_kev:65,
+  pcd_bins:4, charge_sharing:0, pileup:0,
+  heart_rate:70, gate_phase:0.75, gate_width:0.15,
+  tcm_strength:0.8, organ_sparing:0, mocomp:0, campaign_case:-1,
+  emphysema:0, grating_visibility:0.3,
+  resp_amp_mm:10, resp_bins:6, resp_phase:0.25,
+  tcm_longitudinal:0, tcm_slice:6
+};
+const TCM_SLICE_NAME = ["head above eyes","head, lens level","neck, thyroid",
+  "neck / shoulders","thorax apex","thorax, breast level","thorax, heart level",
+  "thorax base","upper abdomen","abdomen, liver","abdomen, mid",
+  "lower abdomen","pelvis inlet","pelvis, mid","pelvis, lower","pelvis, hips"];
+function tcmStackInfo(o){
+  const nz=Math.round(o.nz||0);
+  if(Math.round(o.mode)!==7 || nz<=0 || !o.curve2 || o.curve2.length<5*nz+25)
+    return null;
+  const c=o.curve2;
+  return {nz, scout:c.slice(0,nz), maZ:c.slice(nz,2*nz),
+    noiseFixed:c.slice(2*nz,3*nz), noiseAngular:c.slice(3*nz,4*nz),
+    noiseFull:c.slice(4*nz,5*nz), sum:c.slice(5*nz,5*nz+16),
+    organFull:c.slice(5*nz+16,5*nz+19), organFixed:c.slice(5*nz+19,5*nz+22),
+    organAngular:c.slice(5*nz+22,5*nz+25),
+    sel:Math.round(c[5*nz+7])};
+}
+const MODE_NAME = ["2D slice","Dual-energy","Cone-beam 3D","Helical","Perfusion",
+  "Photon-counting","Cardiac","Tube-current modulation","DICOM import",
+  "Phase / dark-field","4D cone-beam"];
+const MODE_NOTE = [
+  "classic single-slice CT: FBP / SART / TV, dose vs quality vs motion",
+  "two spectra, split dose → iodine map + virtual monoenergetic image",
+  "circular cone-beam + Feldkamp (FDK): exact at z=0, artifacts off-plane",
+  "spiral scan: pitch trades speed vs slice profile, windmill, over-ranging",
+  "dynamic bolus tracking → CBF / CBV / MTT maps by deconvolution",
+  "energy bins + K-edge: iodine/gadolinium separation, optimal weighting vs EID",
+  "retrospective ECG gating: freeze the coronary, score the calcium",
+  "angular + longitudinal scout mA modulation: same dose, uniform noise / spared organs",
+  "DICOM import (not a simulation mode)",
+  "grating interferometry: absorption + electron-density + dark-field channels",
+  "respiratory phase-binned FDK: gated tumour vs ungated smear vs ITV"
+];
+let winW = 400, winL = 40;
+let last = null;            // decoded result
+let snapshot = null;        // {recon,N,rmse,dose,score,label,winW,winL}
+let activeChallenge = "";
+let acquiring = false, acquireTimer = null;
+
+const PHANTOM_DESC = [
+  "The classic 1974 test pattern of overlapping ellipses — the historical validation anchor for reconstruction code.",
+  "Skull, brain tissue and a subtle low-contrast lesion. The CNR metric asks: can you actually detect it at this dose?",
+  "Lungs, soft tissue, spine and ribs. Huge HU range — try the Lung window, then watch soft tissue vanish.",
+  "Uniform disk with inserts of known HU. Any cupping, bias or grain here is pure scanner/reconstruction error.",
+  "Pelvis with a metal hip prosthesis. Photon starvation through the metal streaks the whole slice — try MAR.",
+  "Matched iodine and gadolinium inserts (18 mg/mL each) in water, plus bone. Built for photon-counting K-edge separation."
+];
+const PHANTOM_NAME = ["Shepp–Logan","Head + lesion","Thorax","Calibration disk","Pelvis + metal hip",
+  "Spectral (I + Gd)"];
+const FILTER_NAME = ["none (plain BP)","Ram–Lak","Shepp–Logan","Hann","cosine"];
+const MOTION_NAME = ["none","slow drift","sudden shift","breathing"];
+
+/* ================= transport: WASM or desktop core ================= */
+let wasm = null;
+async function initWasm(){
+  if(!WASM_B64 || WASM_B64.startsWith("__")) return false;
+  try{
+    const bin = atob(WASM_B64);
+    const bytes = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    const {instance} = await WebAssembly.instantiate(bytes, {});
+    wasm = instance.exports;
+    return true;
+  }catch(err){ console.warn("WASM unavailable, using desktop core", err); return false; }
+}
+async function simRaw(p){
+  if(wasm){
+    const ptr = wasm.ct_sim(p.phantom,p.geometry,p.method,p.views,p.rays,p.grid,
+      p.filter,p.cutoff,p.iterations,p.prior,p.log10_i0,p.kvp,p.mono,
+      p.motion_mm,p.motion_type,p.range_deg,p.mar,p.bhc,p.seed,p.views_used,
+      p.mode,p.kvp_low,p.kvp_high,p.vmi_kev,p.de_view,p.cone_deg,p.slice_z,
+      p.scatter_frac,p.scatter_corr,p.bowtie,p.pitch,p.helical_interp,
+      p.slice_mm,p.perf_view,p.perf_time,p.mono_kev,
+      p.pcd_bins,p.charge_sharing,p.pileup,p.heart_rate,p.gate_phase,
+      p.gate_width,p.tcm_strength,p.organ_sparing,p.mocomp,
+      (p.campaign_case===undefined?-1:p.campaign_case),
+      (p.emphysema===undefined?0:p.emphysema),
+      (p.grating_visibility===undefined?0.3:p.grating_visibility),
+      (p.resp_amp_mm===undefined?10:p.resp_amp_mm),
+      (p.resp_bins===undefined?6:p.resp_bins),
+      (p.resp_phase===undefined?0.25:p.resp_phase),
+      (p.tcm_longitudinal===undefined?0:p.tcm_longitudinal),
+      (p.tcm_slice===undefined?6:p.tcm_slice));
+    const len = wasm.ct_len();
+    return new Float64Array(wasm.memory.buffer, ptr, len).slice();
+  }
+  const q = new URLSearchParams({phantom:p.phantom,geometry:p.geometry,method:p.method,
+    views:p.views,rays:p.rays,grid:p.grid,filter:p.filter,cutoff:p.cutoff,
+    iter:p.iterations,prior:p.prior,i0:p.log10_i0,kvp:p.kvp,mono:p.mono,
+    motion:p.motion_mm,mtype:p.motion_type,range:p.range_deg,mar:p.mar,bhc:p.bhc,
+    seed:p.seed,used:p.views_used,mode:p.mode,kvplow:p.kvp_low,kvphigh:p.kvp_high,
+    vmi:p.vmi_kev,deview:p.de_view,cone:p.cone_deg,slicez:p.slice_z,
+    scatter:p.scatter_frac,scorr:p.scatter_corr,bowtie:p.bowtie,pitch:p.pitch,
+    hinterp:p.helical_interp,slicemm:p.slice_mm,perfview:p.perf_view,
+    perftime:p.perf_time,monokev:p.mono_kev,pcdbins:p.pcd_bins,
+    chargesharing:p.charge_sharing,pileup:p.pileup,heartrate:p.heart_rate,
+    gatephase:p.gate_phase,gatewidth:p.gate_width,tcm:p.tcm_strength,
+    organsparing:p.organ_sparing,mocomp:p.mocomp,
+    campaign:(p.campaign_case===undefined?-1:p.campaign_case),
+    emphysema:(p.emphysema===undefined?0:p.emphysema),
+    visibility:(p.grating_visibility===undefined?0.3:p.grating_visibility),
+    respamp:(p.resp_amp_mm===undefined?10:p.resp_amp_mm),
+    respbins:(p.resp_bins===undefined?6:p.resp_bins),
+    respphase:(p.resp_phase===undefined?0.25:p.resp_phase),
+    tcmlong:(p.tcm_longitudinal===undefined?0:p.tcm_longitudinal),
+    tcmslice:(p.tcm_slice===undefined?6:p.tcm_slice)});
+  const r = await fetch("/api/sim?"+q.toString());
+  if(!r.ok) throw new Error("desktop core returned HTTP "+r.status);
+  const j = await r.json();
+  return Float64Array.from(j.flat);
+}
+
+/* ================= flat result layout ================= */
+const H = {phantom:0,geometry:1,method:2,views:3,rays:4,grid:5,rmse:6,noise:7,cnr:8,
+  dose:9,score:10,streak:11,lesion:12,background:13,pMax:14,minTrans:15,usedEff:16,
+  iterDone:17,filter:18,cutoff:19,kvp:20,log10i0:21,motion:22,range:23,mar:24,bhc:25,
+  mono:26,edge:27,cupping:28,residual:29,reconMin:30,reconMax:31,phantomId:32,
+  doseEff:33,noiseTheory:34,cnrTheory:35,mode:36,nz:37,nt:38,
+  ex1Len:39,ex2Len:40,ex3Len:41,curve2Len:42,ex1W:52,ex2W:53,ex3W:54};
+function decode(flat){
+  if(!flat || flat.length < 64) throw new Error("core returned no data");
+  const o = {flat};
+  for(const k in H) o[k] = flat[H[k]];
+  const N = Math.round(o.grid), V = Math.round(o.views), R = Math.round(o.rays);
+  o.N = N; o.V = V; o.R = R;
+  let i = 64;
+  const take = n => { const a = flat.slice(i,i+n); i += n; return a; };
+  o.phantomImg = take(N*N);
+  o.reconImg   = take(N*N);
+  o.sinogram   = take(V*R);
+  o.profileRecon = take(N);
+  o.profileTrue  = take(N);
+  o.specE = take(9);
+  o.specW = take(9);
+  o.filterResp = take(64);
+  o.rmseCurve = take(50);
+  o.aux = Array.from(flat.slice(43,51));
+  // campaign header extension (slots 55..63; case -1 = free scan)
+  o.campCase=flat[55]; o.campGrade=flat[56]; o.campMetric=flat[57];
+  o.campGate=flat[58]; o.campQ=flat[59]; o.campBudget=flat[60];
+  o.campTotalBudget=flat[61]; o.campPoints=flat[62]; o.campMetric2=flat[63];
+  o.extra1 = take(Math.round(o.ex1Len||0));
+  o.extra2 = take(Math.round(o.ex2Len||0));
+  o.extra3 = take(Math.round(o.ex3Len||0));
+  o.curve2 = take(Math.round(o.curve2Len||0));
+  return o;
+}
+
+/* ================= image rendering ================= */
+function drawHU(canvas, img, N, w, l){
+  if(canvas.width !== N) canvas.width = N;
+  if(canvas.height !== N) canvas.height = N;
+  const ctx = canvas.getContext("2d");
+  const id = ctx.createImageData(N,N);
+  const lo = l - w/2, inv = 255/Math.max(1,w);
+  for(let k=0;k<N*N;k++){
+    const g = clamp((img[k]-lo)*inv, 0, 255);
+    const o = k*4;
+    id.data[o]=g; id.data[o+1]=g; id.data[o+2]=g; id.data[o+3]=255;
+  }
+  ctx.putImageData(id,0,0);
+}
+function drawDiff(canvas, recon, phantom, N){
+  if(canvas.width !== N) canvas.width = N;
+  if(canvas.height !== N) canvas.height = N;
+  let maxAbs = 0;
+  for(let k=0;k<N*N;k++){ const d = Math.abs(recon[k]-phantom[k]); if(d>maxAbs) maxAbs=d; }
+  const scale = clamp(maxAbs, 50, 300);   // fixed-ish scale so comparisons stay honest
+  const ctx = canvas.getContext("2d");
+  const id = ctx.createImageData(N,N);
+  for(let k=0;k<N*N;k++){
+    const t = clamp((recon[k]-phantom[k])/scale, -1, 1);
+    const o = k*4;
+    if(t >= 0){ id.data[o]=40+215*t; id.data[o+1]=40+60*(1-t); id.data[o+2]=55*(1-t); }
+    else      { const u=-t; id.data[o]=40*(1-u); id.data[o+1]=70+40*(1-u); id.data[o+2]=60+195*u; }
+    id.data[o+3]=255;
+  }
+  ctx.putImageData(id,0,0);
+  $("diffScale").textContent = "±"+fmt(scale,0)+" HU";
+}
+function drawSinogram(o){
+  const cv = $("cvSino"), V=o.V, R=o.R;
+  if(cv.width !== R) cv.width = R;
+  if(cv.height !== V) cv.height = V;
+  const ctx = cv.getContext("2d");
+  const id = ctx.createImageData(R,V);
+  const pMax = o.pMax > 0 ? o.pMax : 1;
+  const used = Math.round(o.usedEff);
+  for(let v=0;v<V;v++){
+    const dim = (used>0 && used<V && v>=used) ? 0.12 : 1;  // not yet acquired
+    for(let r=0;r<R;r++){
+      const g = clamp(o.sinogram[v*R+r]/pMax,0,1)*255*dim;
+      const k = (v*R+r)*4;
+      id.data[k]=g*0.92; id.data[k+1]=g*0.97; id.data[k+2]=g; id.data[k+3]=255;
+    }
+  }
+  ctx.putImageData(id,0,0);
+  $("sinoInfo").textContent = V+" views × "+R+" det · p_max "+fmt(o.pMax,2);
+}
+
+/* ================= small plots (hand-drawn axes) ================= */
+function plotFrame(cv, xmin,xmax,ymin,ymax,xlabel,ylabel){
+  const ctx = cv.getContext("2d"), W=cv.width, Hh=cv.height;
+  const pad = {l:58,r:14,t:14,b:42};
+  ctx.clearRect(0,0,W,Hh);
+  ctx.fillStyle = "#070b12"; ctx.fillRect(0,0,W,Hh);
+  const X = v => pad.l + (v-xmin)/(xmax-xmin)*(W-pad.l-pad.r);
+  const Y = v => Hh-pad.b - (v-ymin)/(ymax-ymin)*(Hh-pad.t-pad.b);
+  ctx.strokeStyle = "#22314d"; ctx.fillStyle = "#5f7594";
+  ctx.font = "19px ui-monospace,Consolas,monospace"; ctx.lineWidth = 1;
+  for(let i=0;i<=4;i++){
+    const xv = xmin+(xmax-xmin)*i/4, yv = ymin+(ymax-ymin)*i/4;
+    ctx.beginPath(); ctx.moveTo(X(xv),pad.t); ctx.lineTo(X(xv),Hh-pad.b); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad.l,Y(yv)); ctx.lineTo(W-pad.r,Y(yv)); ctx.stroke();
+    ctx.textAlign="center"; ctx.fillText(fmt(xv, Math.abs(xmax-xmin)<2?2:0), X(xv), Hh-pad.b+24);
+    ctx.textAlign="right";  ctx.fillText(fmt(yv, Math.abs(ymax-ymin)<2?2:0), pad.l-7, Y(yv)+6);
+  }
+  ctx.fillStyle="#8fa6c2"; ctx.textAlign="center";
+  ctx.fillText(xlabel, (pad.l+W-pad.r)/2, Hh-4);
+  ctx.save(); ctx.translate(16,(pad.t+Hh-pad.b)/2); ctx.rotate(-Math.PI/2);
+  ctx.fillText(ylabel,0,0); ctx.restore();
+  return {ctx,X,Y,pad,W,H:Hh};
+}
+function plotPlaceholder(cv,msg){
+  const ctx=cv.getContext("2d");
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle="#070b12"; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.fillStyle="#5f7594"; ctx.font="20px system-ui,sans-serif"; ctx.textAlign="center";
+  const words=msg.split(" "); let line="",y=cv.height/2-14;
+  for(const wd of words){
+    if((line+" "+wd).length>38){ ctx.fillText(line,cv.width/2,y); y+=26; line=wd; }
+    else line = line?line+" "+wd:wd;
+  }
+  if(line) ctx.fillText(line,cv.width/2,y);
+}
+function drawProfile(o){
+  const cv=$("cvProfile"), N=o.N;
+  const {ctx,X,Y} = plotFrame(cv,0,N-1,-250,350,"pixel across centre row","HU (clipped)");
+  const line=(arr,color,width)=>{
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.beginPath();
+    for(let i=0;i<N;i++){ const x=X(i), y=Y(clamp(arr[i],-250,350));
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+  };
+  line(o.profileTrue,"#8fa6c2",2.5);
+  line(o.profileRecon,"#22d3ee",2);
+}
+function drawSpectrum(o){
+  const cv=$("cvSpectrum");
+  let eMax=0,wMax=0,mean=0,wSum=0;
+  for(let i=0;i<9;i++){ eMax=Math.max(eMax,o.specE[i]); wMax=Math.max(wMax,o.specW[i]);
+    mean+=o.specE[i]*o.specW[i]; wSum+=o.specW[i]; }
+  if(wSum>0) mean/=wSum;
+  if(eMax<=0) eMax=140; if(wMax<=0) wMax=1;
+  const {ctx,X,Y,pad,H:Hh} = plotFrame(cv,0,Math.max(140,eMax*1.05),0,wMax*1.18,"photon energy (keV)","weight");
+  if(Math.round(o.mono)===1){
+    // ideal monoenergetic beam: one energy, no hardening
+    ctx.strokeStyle="#fbbf24"; ctx.lineWidth=5; ctx.beginPath();
+    ctx.moveTo(X(mean),Y(0)); ctx.lineTo(X(mean),Y(wMax)); ctx.stroke();
+    ctx.fillStyle="#fbbf24"; ctx.font="20px system-ui,sans-serif"; ctx.textAlign="center";
+    ctx.fillText("monoenergetic spike", X(mean), Y(wMax)-12);
+    $("spectrumInfo").textContent = "ideal single energy ≈ "+fmt(mean,0)+" keV — no beam hardening";
+    return;
+  }
+  const bw = Math.max(10,(X(10)-X(0))*0.75);
+  ctx.fillStyle="#38bdf8";
+  for(let i=0;i<9;i++){
+    if(o.specW[i]<=0) continue;
+    ctx.fillRect(X(o.specE[i])-bw/2, Y(o.specW[i]), bw, (Hh-pad.b)-Y(o.specW[i]));
+  }
+  $("spectrumInfo").textContent = fmt(o.kvp,0)+" kVp · mean energy ≈ "+fmt(mean,0)+
+    " keV · soft photons are absorbed first (hardening)";
+}
+function drawFilter(o){
+  const cv=$("cvFilter");
+  let m=0; for(let i=0;i<64;i++) m=Math.max(m,o.filterResp[i]);
+  if(m<=0) m=1;
+  const {ctx,X,Y} = plotFrame(cv,0,1,0,m*1.15,"frequency / Nyquist","gain");
+  ctx.strokeStyle="#a78bfa"; ctx.lineWidth=2.5; ctx.beginPath();
+  for(let i=0;i<64;i++){ const x=X(i/63), y=Y(o.filterResp[i]);
+    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+  ctx.stroke();
+  // cutoff marker
+  ctx.strokeStyle="#fbbf24"; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(X(clamp(o.cutoff,0,1)),Y(0));
+  ctx.lineTo(X(clamp(o.cutoff,0,1)),Y(m*1.1)); ctx.stroke(); ctx.setLineDash([]);
+  $("filterInfo").textContent = Math.round(o.method)>=1
+    ? (Math.round(o.method)===2?"TV (ASD-POCS)":Math.round(o.method)===3?"MBIR (PWLS)":Math.round(o.method)===4?"Learned PnP (CNN prior + data consistency); filter sets the FBP start":"SART")+(Math.round(o.method)===4?"":" — no explicit filter; prior does the regularising")
+    : FILTER_NAME[Math.round(o.filter)]+" · cutoff "+fmt(o.cutoff,2)+" × Nyquist (amber)";
+}
+function drawRmseCurve(o){
+  const cv=$("cvRmse");
+  const pts=[];
+  for(let i=0;i<50;i++) if(o.rmseCurve[i]>0 && isFinite(o.rmseCurve[i])) pts.push(o.rmseCurve[i]);
+  if(Math.round(o.method)===0 || pts.length<2){
+    plotPlaceholder(cv,"Switch reconstruction to SART, TV, MBIR or Learned PnP to watch RMSE fall iteration by iteration.");
+    $("rmseInfo").textContent = "FBP is one analytic step — nothing to converge";
+    return;
+  }
+  let lo=Math.min.apply(null,pts), hi=Math.max.apply(null,pts);
+  const padY=(hi-lo)*0.15+1; lo=Math.max(0,lo-padY); hi+=padY;
+  const {ctx,X,Y} = plotFrame(cv,1,pts.length,lo,hi,"SART iteration","RMSE (HU)");
+  ctx.strokeStyle="#34d399"; ctx.lineWidth=2.5; ctx.beginPath();
+  pts.forEach((v,i)=>{ const x=X(i+1),y=Y(v); i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); });
+  ctx.stroke();
+  ctx.fillStyle="#34d399";
+  pts.forEach((v,i)=>{ ctx.beginPath(); ctx.arc(X(i+1),Y(v),3.2,0,7); ctx.fill(); });
+  $("rmseInfo").textContent = fmt(pts[0],1)+" → "+fmt(pts[pts.length-1],1)+" HU over "+
+    pts.length+" iterations"+(Math.round(o.method)===3?" · MBIR semi-convergence: more iterations ≠ better":Math.round(o.method)===4?" · PnP rounds (denoise + data consistency)":"");
+}
+
+/* ================= gantry diagram ================= */
+function drawGantry(o){
+  const cv=$("cvGantry"), ctx=cv.getContext("2d"), W=cv.width, c=W/2;
+  ctx.clearRect(0,0,W,W);
+  ctx.fillStyle="#05080e"; ctx.fillRect(0,0,W,W);
+  // bore
+  ctx.strokeStyle="#2c4066"; ctx.lineWidth=10;
+  ctx.beginPath(); ctx.arc(c,c,c*0.93,0,7); ctx.stroke();
+  ctx.strokeStyle="#162034"; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(c,c,c*0.80,0,7); ctx.stroke();
+  // patient / current reconstruction, clipped to a circle
+  if(o){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(c,c,c*0.52,0,7); ctx.clip();
+    ctx.globalAlpha=0.9;
+    ctx.drawImage($("cvRecon"), c-c*0.52, c-c*0.52, c*1.04, c*1.04);
+    ctx.restore(); ctx.globalAlpha=1;
+  }
+  ctx.strokeStyle="#3d5a86"; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(c,c,c*0.52,0,7); ctx.stroke();
+  const views = o?o.V:S.views, range = o?o.range:S.range_deg;
+  const used = o?Math.round(o.usedEff):0;
+  const frac = (used>0 && used<views) ? used/views : 1;
+  const angDeg = range*frac;
+  const a = (-90+angDeg)*Math.PI/180;          // 0° = source at top, clockwise
+  const sx=c+Math.cos(a)*c*0.80, sy=c+Math.sin(a)*c*0.80;
+  const dx=c-Math.cos(a)*c*0.80, dy=c-Math.sin(a)*c*0.80;
+  const tx=-Math.sin(a), ty=Math.cos(a);        // tangent
+  const fan = (o?Math.round(o.geometry):S.geometry)===1;
+  // rays
+  ctx.strokeStyle="rgba(251,191,36,0.35)"; ctx.lineWidth=1.4;
+  for(let i=-4;i<=4;i++){
+    const off=i*c*0.11;
+    ctx.beginPath();
+    if(fan){ ctx.moveTo(sx,sy); ctx.lineTo(dx+tx*off,dy+ty*off); }
+    else{ ctx.moveTo(sx+tx*off,sy+ty*off); ctx.lineTo(dx+tx*off,dy+ty*off); }
+    ctx.stroke();
+  }
+  if(fan){
+    // point source
+    ctx.fillStyle="#fbbf24"; ctx.beginPath(); ctx.arc(sx,sy,10,0,7); ctx.fill();
+    // detector arc opposite
+    ctx.strokeStyle="#22d3ee"; ctx.lineWidth=9; ctx.beginPath();
+    ctx.arc(c,c,c*0.80, a+Math.PI-0.62, a+Math.PI+0.62); ctx.stroke();
+  }else{
+    // parallel: source bar + detector bar
+    ctx.strokeStyle="#fbbf24"; ctx.lineWidth=9; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(sx-tx*c*0.44,sy-ty*c*0.44);
+    ctx.lineTo(sx+tx*c*0.44,sy+ty*c*0.44); ctx.stroke();
+    ctx.strokeStyle="#22d3ee";
+    ctx.beginPath(); ctx.moveTo(dx-tx*c*0.44,dy-ty*c*0.44);
+    ctx.lineTo(dx+tx*c*0.44,dy+ty*c*0.44); ctx.stroke();
+    ctx.lineCap="butt";
+  }
+  ctx.fillStyle="#8fa6c2"; ctx.font="19px ui-monospace,Consolas,monospace"; ctx.textAlign="center";
+  ctx.fillText(fan?"fan-beam":"parallel-beam", c, W-14);
+  $("gantryInfo").textContent = acquiring
+    ? "acquiring… view "+used+" / "+views+" · gantry "+fmt(angDeg,0)+"° of "+fmt(range,0)+"°"
+    : (used>0&&used<views)
+      ? "partial data: "+used+" / "+views+" views · "+fmt(angDeg,0)+"° covered"
+      : "gantry parked — full data set ("+views+" views, "+fmt(range,0)+"°)";
+}
+
+
+/* ================= v0.2 extra views / colour maps ================= */
+function cmapHot(t){ // black -> red -> orange -> yellow -> white
+  t=clamp(t,0,1);
+  return [clamp(255*1.6*t,0,255), clamp(255*(1.6*t-0.55),0,255),
+          clamp(255*(1.9*t-1.15),0,255)];
+}
+function cmapPerf(t){ // blue -> cyan -> green -> yellow -> red
+  t=clamp(t,0,1);
+  const stops=[[30,60,200],[0,190,220],[40,200,90],[240,220,60],[220,50,40]];
+  const x=t*(stops.length-1), i=Math.min(stops.length-2,Math.floor(x)), f=x-i;
+  return [0,1,2].map(k=>stops[i][k]*(1-f)+stops[i+1][k]*f);
+}
+function cmapDiv(t){ // blue -> dark neutral -> red, t=0.5 neutral
+  t=clamp(t,0,1);
+  if(t<0.5){ const u=t*2; return [30+10*u, 60+20*u, 200-120*u]; }
+  const u=(t-0.5)*2; return [40+215*u, 80-30*u, 80-60*u];
+}
+function drawMap(canvas,img,w,h,lo,hi,cmap){
+  if(!img || img.length<w*h) return;
+  if(canvas.width!==w) canvas.width=w;
+  if(canvas.height!==h) canvas.height=h;
+  canvas.style.aspectRatio = w+" / "+h;
+  const ctx=canvas.getContext("2d");
+  const id=ctx.createImageData(w,h);
+  const inv=1/Math.max(1e-9,hi-lo);
+  for(let k=0;k<w*h;k++){
+    const t=clamp((img[k]-lo)*inv,0,1);
+    const c=cmap?cmap(t):[t*255,t*255,t*255];
+    const o=k*4;
+    id.data[o]=c[0]; id.data[o+1]=c[1]; id.data[o+2]=c[2]; id.data[o+3]=255;
+  }
+  ctx.putImageData(id,0,0);
+}
+function setCap(id,main,sub){
+  if(main!==undefined) $(id).textContent=main;
+  if(sub!==undefined) $(id+"Sub").textContent=sub;
+}
+function renderExtras(o){
+  const mode=Math.round(o.mode);
+  const stage=$("extraStage");
+  const show=(fig,on)=>{ $(fig).style.display=on?"":"none"; };
+  if(mode===0){ stage.style.display="none"; return; }
+  stage.style.display="grid";
+  const N=o.N, nz=Math.max(1,Math.round(o.nz));
+  if(mode===1){ // dual-energy
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Iodine map","material decomposition, mg/mL (bone leaks in)");
+    drawMap($("cvExtra1"),o.extra1,N,N,0,8,cmapHot);
+    $("extra1Info").textContent="lesion "+fmt(o.aux[0],2)+" mg/mL · CNR "+fmt(o.aux[2],2);
+    $("extra1Unit").textContent="0–8 mg/mL";
+    setCap("capExtra2","Water map","virtual non-contrast, HU");
+    drawMap($("cvExtra2"),o.extra2,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra2Info").textContent="iodine removed";
+    $("extra2Unit").textContent="HU";
+    setCap("capExtra3","Low-energy image",fmt(S.kvp_low,0)+" kVp, HU");
+    drawMap($("cvExtra3"),o.extra3,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra3Info").textContent="eff. energy "+fmt(o.aux[5],0)+" / "+fmt(o.aux[6],0)+" keV";
+    $("extra3Unit").textContent="HU";
+  }else if(mode===2){ // cone-beam
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Coronal","y=0 plane, z vertical");
+    drawMap($("cvExtra1"),o.extra1,N,nz,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent="discs at z=±0.30";
+    $("extra1Unit").textContent="HU";
+    setCap("capExtra2","Sagittal","x=0 plane, z vertical");
+    drawMap($("cvExtra2"),o.extra2,N,nz,winL-winW/2,winL+winW/2,null);
+    $("extra2Info").textContent="cone ±"+fmt(o.aux[5],0)+"° · "+fmt(o.aux[6],0)+" detector rows";
+    $("extra2Unit").textContent="HU";
+    setCap("capExtra3","Centre slice z=0","where FDK is exact");
+    drawMap($("cvExtra3"),o.extra3,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra3Info").textContent="centre RMSE "+fmt(o.aux[0],1)+" HU";
+    $("extra3Unit").textContent="HU";
+  }else if(mode===3){ // helical
+    show("figExtra1",true); show("figExtra2",false); show("figExtra3",false);
+    setCap("capExtra1","Other interpolation",
+      (S.helical_interp===0?"360LI":"180LI")+" reconstruction, same data");
+    drawMap($("cvExtra1"),o.extra1,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent="SSP FWHM "+fmt(o.aux[0],2)+" mm ("+fmt(o.aux[1],2)+"× nominal)";
+    $("extra1Unit").textContent="HU";
+  }else if(mode===4){ // perfusion
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Frame image","t = "+fmt(S.perf_time,0)+" s, HU");
+    drawMap($("cvExtra1"),o.extra1,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent="frame noise σ ≈ "+fmt(o.aux[6],1)+" HU";
+    $("extra1Unit").textContent="HU";
+    setCap("capExtra2","CBV map","cerebral blood volume, mL/100g");
+    drawMap($("cvExtra2"),o.extra2,N,N,0,6,cmapPerf);
+    $("extra2Info").textContent="normal "+fmt(o.aux[2],2)+" · isch "+fmt(o.aux[3],2);
+    $("extra2Unit").textContent="0–6";
+    setCap("capExtra3","MTT map","mean transit time, s");
+    drawMap($("cvExtra3"),o.extra3,N,N,0,20,cmapPerf);
+    $("extra3Info").textContent="normal "+fmt(o.aux[4],1)+" s · isch "+fmt(o.aux[5],1)+" s";
+    $("extra3Unit").textContent="0–20 s";
+  }else if(mode===5){ // photon-counting
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Iodine map","material decomposition, mg/mL");
+    drawMap($("cvExtra1"),o.extra1,N,N,0,20,cmapHot);
+    $("extra1Info").textContent="insert "+fmt(o.aux[0],1)+" mg/mL · CNR "+fmt(o.aux[4],2);
+    $("extra1Unit").textContent="0–20 mg/mL";
+    setCap("capExtra2","Gadolinium map","K-edge material, mg/mL");
+    drawMap($("cvExtra2"),o.extra2,N,N,0,20,cmapHot);
+    $("extra2Info").textContent="insert "+fmt(o.aux[1],1)+" mg/mL · CNR "+fmt(o.aux[5],2);
+    $("extra2Unit").textContent="0–20 mg/mL";
+    setCap("capExtra3","Energy-integrating detector","same dose, HU — the comparison");
+    drawMap($("cvExtra3"),o.extra3,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra3Info").textContent="EID CNR "+fmt(o.aux[3],2)+" vs PCD "+fmt(o.aux[2],2);
+    $("extra3Unit").textContent="HU";
+  }else if(mode===6){ // cardiac
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Ungated reconstruction","all views — motion blur");
+    drawMap($("cvExtra1"),o.extra1,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent="Agatston "+fmt(o.aux[2],0)+" · peak "+fmt(o.aux[6],0)+" HU";
+    $("extra1Unit").textContent="HU";
+    setCap("capExtra2","Truth at gate phase","ground truth, HU");
+    drawMap($("cvExtra2"),o.extra2,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra2Info").textContent="Agatston truth "+fmt(o.aux[1],0);
+    $("extra2Unit").textContent="HU";
+    setCap("capExtra3","Truth at systole","peak contraction, HU");
+    drawMap($("cvExtra3"),o.extra3,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra3Info").textContent="vessel excursion ~7 mm";
+    $("extra3Unit").textContent="HU";
+  }else if(mode===7){ // TCM
+    const st=tcmStackInfo(o);
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",!!st);
+    setCap("capExtra1","Fixed-mA reconstruction",
+      st?("selected slice, same total dose"):("same dose, no modulation"));
+    drawMap($("cvExtra1"),o.extra1,N,N,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent=(st?"mean slice noise ":"noise ")+
+      fmt(o.aux[1],1)+" HU (seed-diff)";
+    $("extra1Unit").textContent="HU";
+    setCap("capExtra2",st?"Difference full TCM − fixed":"Difference TCM − fixed","HU");
+    drawMap($("cvExtra2"),o.extra2,N,N,-60,60,cmapHot);
+    $("extra2Info").textContent=(st?"mean slice noise ":"noise ")+
+      fmt(o.aux[0],1)+" HU with TCM";
+    $("extra2Unit").textContent="±60 HU";
+    if(st){
+      setCap("capExtra3","mA(z, angle) map","rows head→pelvis, columns view angle");
+      drawMap($("cvExtra3"),o.extra3,Math.round(o.nt),st.nz,0,
+        Math.max(0.1,o.aux[6]),cmapHot);
+      $("extra3Info").textContent="mA factor "+fmt(o.aux[5],2)+"–"+
+        fmt(o.aux[6],2)+" · mean 1 over stack";
+      $("extra3Unit").textContent="× mean mA";
+    }
+  }else if(mode===9){ // phase / dark-field
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Phase channel","electron density, % vs water (lung/bone saturate)");
+    drawMap($("cvExtra1"),o.extra1,N,N,-25,25,cmapDiv);
+    $("extra1Info").textContent="cartilage "+fmt(o.aux[5],1)+"% (truth +6.5%) · CNR "+
+      fmt(o.aux[0],2)+" vs absorption "+fmt(o.aux[1],2);
+    $("extra1Unit").textContent="±25 %";
+    setCap("capExtra2","Dark-field channel","scattering coefficient ε, cm⁻¹");
+    drawMap($("cvExtra2"),o.extra2,N,N,0,0.10,cmapHot);
+    $("extra2Info").textContent="lung ε "+fmt(o.aux[3],3)+" (truth "+fmt(o.aux[4],3)+
+      ") · lung "+fmt(o.aux[7],0)+" HU";
+    $("extra2Unit").textContent="0–0.10 cm⁻¹";
+    setCap("capExtra3","Differential-phase sinogram","d/ds ∫ρe dl — edges, not density");
+    drawMap($("cvExtra3"),o.extra3,o.R,o.V,-8,8,cmapDiv);
+    $("extra3Info").textContent="integrated + detrended, then FBP → phase image";
+    $("extra3Unit").textContent="±8 cm/unit";
+  }else if(mode===10){ // 4D cone-beam
+    show("figExtra1",true); show("figExtra2",true); show("figExtra3",true);
+    setCap("capExtra1","Ungated coronal","all views — tumour smeared along z");
+    drawMap($("cvExtra1"),o.extra1,N,nz,winL-winW/2,winL+winW/2,null);
+    $("extra1Info").textContent="peak "+fmt(o.aux[2],0)+" HU (gated "+fmt(o.aux[3],0)+")";
+    $("extra1Unit").textContent="HU";
+    setCap("capExtra2","Gated coronal","selected phase bin, z vertical");
+    drawMap($("cvExtra2"),o.extra2,N,nz,winL-winW/2,winL+winW/2,null);
+    $("extra2Info").textContent=fmt(o.nt,0)+" views in bin · centroid err "+fmt(o.aux[0],1)+" mm";
+    $("extra2Unit").textContent="HU";
+    setCap("capExtra3","ITV / MIP coronal","max over phase bins (tumour ROI)");
+    drawMap($("cvExtra3"),o.extra3,N,nz,winL-winW/2,winL+winW/2,null);
+    $("extra3Info").textContent="ITV "+fmt(o.aux[4],1)+" cm³ vs GTV "+fmt(o.aux[5],1)+" cm³";
+    $("extra3Unit").textContent="HU";
+  }
+}
+function drawCurve2(o){
+  const mode=Math.round(o.mode);
+  const fig=$("figCurve2");
+  if(mode!==3 && mode!==4 && mode!==5 && mode!==6 && mode!==7 && mode!==10){
+    fig.style.display="none"; return; }
+  fig.style.display="";
+  const cv=$("cvCurve2");
+  if(mode===3){ // SSP
+    setCap("capCurve2","Slice sensitivity profile","effective slice shape vs z");
+    const c=o.curve2, m=c.length;
+    const {ctx,X,Y}=plotFrame(cv,-3,3,0,1.08,"z / nominal slice width","relative sensitivity");
+    ctx.strokeStyle="#22d3ee"; ctx.lineWidth=2.5; ctx.beginPath();
+    for(let i=0;i<m;i++){ const x=X(-3+6*i/(m-1)), y=Y(c[i]);
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+    ctx.strokeStyle="#fbbf24"; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(X(-0.5),Y(0)); ctx.lineTo(X(-0.5),Y(1.05));
+    ctx.moveTo(X(0.5),Y(0)); ctx.lineTo(X(0.5),Y(1.05)); ctx.stroke(); ctx.setLineDash([]);
+    $("curve2Info").textContent="FWHM "+fmt(o.aux[0],2)+" mm = "+fmt(o.aux[1],2)+
+      "× nominal (amber) · pitch "+fmt(S.pitch,1)+" · "+(S.helical_interp?"360LI":"180LI");
+  }else if(mode===5){ // PCD bins
+    setCap("capCurve2","Energy bins","incident fraction + optimal weight per bin");
+    const nb=S.pcd_bins, c=o.curve2;
+    const edges=c.slice(0,nb+1), frac=c.slice(nb+1,2*nb+1),
+          wts=c.slice(2*nb+1,3*nb+1);
+    let hi=0.1; frac.forEach(v=>hi=Math.max(hi,v));
+    wts.forEach(v=>hi=Math.max(hi,Math.abs(v)));
+    const {ctx,X,Y,pad,H:Hh}=plotFrame(cv,20,130,-hi*0.35,hi*1.2,
+      "photon energy (keV)","fraction / weight");
+    for(let b=0;b<nb;b++){
+      const x0=X(Math.min(edges[b],130)), x1=X(Math.min(edges[b+1],130));
+      ctx.fillStyle="#38bdf8";
+      ctx.fillRect(x0+2,Y(frac[b]),Math.max(4,x1-x0-4),(Hh-pad.b)-Y(frac[b])-(Y(0)-(Hh-pad.b)));
+      ctx.fillStyle="#fbbf24";
+      const wy=Y(wts[b]);
+      ctx.fillRect(x0+2,Math.min(wy,Y(0)),Math.max(4,x1-x0-4),Math.abs(Y(0)-wy));
+    }
+    ctx.strokeStyle="#f87171"; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(X(50.2),Y(-hi*0.3)); ctx.lineTo(X(50.2),Y(hi*1.1));
+    ctx.stroke(); ctx.setLineDash([]);
+    $("curve2Info").innerHTML='<span class="sw" style="background:#38bdf8"></span>incident fraction'+
+      '<span class="sw" style="background:#fbbf24"></span>optimal weight · red = Gd K-edge 50.2 keV';
+  }else if(mode===6){ // ECG + gate
+    setCap("capCurve2","ECG + gating window","views inside the window are reconstructed");
+    const nt=Math.round(o.nt)||360, c=o.curve2;
+    const {ctx,X,Y}=plotFrame(cv,0,nt-1,-0.25,1.25,"view (time →)","ECG / gate");
+    ctx.fillStyle="rgba(52,211,153,0.18)";
+    for(let k=0;k<nt;k++) if(c[nt+k]>0.5) ctx.fillRect(X(k),Y(1.2),2,Y(-0.2)-Y(1.2));
+    ctx.strokeStyle="#f87171"; ctx.lineWidth=2; ctx.beginPath();
+    for(let k=0;k<nt;k++){ const x=X(k), y=Y(c[k]);
+      k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+    $("curve2Info").textContent=fmt(o.aux[7],1)+" heartbeats · "+fmt(o.aux[3],0)+
+      " gated views · prospective dose fraction "+fmt(o.aux[4],2);
+  }else if(mode===7 && tcmStackInfo(o)){ // stack: mA(z)/scout + noise(z)
+    const st=tcmStackInfo(o), nz=st.nz;
+    setCap("capCurve2","Longitudinal TCM along z",
+      "per-slice noise: fixed / angular-only / full");
+    let hi=1;
+    st.noiseFixed.forEach(v=>hi=Math.max(hi,v));
+    st.noiseFull.forEach(v=>hi=Math.max(hi,v));
+    const {ctx,X,Y}=plotFrame(cv,0,nz-1,0,hi*1.2,
+      "slice z (head → pelvis)","noise (HU)");
+    const line=(arr,color,width,dash)=>{
+      ctx.strokeStyle=color; ctx.lineWidth=width;
+      ctx.setLineDash(dash||[]); ctx.beginPath();
+      for(let k=0;k<nz;k++){ const x=X(k), y=Y(arr[k]);
+        k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle=color;
+      for(let k=0;k<nz;k++){ ctx.beginPath();
+        ctx.arc(X(k),Y(arr[k]),3,0,7); ctx.fill(); }
+    };
+    const meanFull=o.aux[0];
+    const meanScout=st.scout.reduce((a,b)=>a+b,0)/nz;
+    line(Array.from(st.scout,v=>v/meanScout*meanFull),"#8fa6c2",1.5,[5,5]);
+    line(Array.from(st.maZ,v=>v*meanFull),"#fbbf24",2,[2,3]);
+    line(st.noiseFixed,"#94a3b8",2);
+    line(st.noiseAngular,"#c084fc",2);
+    line(st.noiseFull,"#22d3ee",2.5);
+    ctx.strokeStyle="#f87171"; ctx.setLineDash([4,4]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(X(st.sel),Y(0)); ctx.lineTo(X(st.sel),Y(hi*1.15));
+    ctx.stroke(); ctx.setLineDash([]);
+    $("curve2Info").innerHTML=
+      '<span class="sw" style="background:#94a3b8"></span>fixed'+
+      '<span class="sw" style="background:#c084fc"></span>angular-only'+
+      '<span class="sw" style="background:#22d3ee"></span>full TCM'+
+      '<span class="sw" style="background:#fbbf24"></span>mA(z) scaled'+
+      '<span class="sw" style="background:#8fa6c2"></span>scout S(z) scaled'+
+      "<br>saving angular "+fmt(st.sum[0]*100,1)+"% · full "+
+      fmt(st.sum[1]*100,1)+"% · noise CV(z) fixed "+fmt(st.sum[2],2)+
+      " → full "+fmt(st.sum[4],2)+
+      "<br>organ proxies full/fixed: lens "+fmt(st.organFull[0],3)+"/"+
+      fmt(st.organFixed[0],3)+" · thyroid "+fmt(st.organFull[1],3)+"/"+
+      fmt(st.organFixed[1],3)+" · breast "+fmt(st.organFull[2],3)+"/"+
+      fmt(st.organFixed[2],3)+" (proxies, not dosimetry)";
+  }else if(mode===7){ // mA curve
+    setCap("capCurve2","Tube current vs angle","mA factor + scout attenuation");
+    const nt=Math.round(o.nt)||180, c=o.curve2;
+    let hi=1; for(let k=0;k<nt;k++) hi=Math.max(hi,c[k]);
+    let pHi=1; for(let k=0;k<nt;k++) pHi=Math.max(pHi,c[nt+k]);
+    const {ctx,X,Y}=plotFrame(cv,0,nt-1,0,hi*1.15,"view angle →","mA factor");
+    ctx.strokeStyle="#8fa6c2"; ctx.lineWidth=1.5; ctx.beginPath();
+    for(let k=0;k<nt;k++){ const x=X(k), y=Y(c[nt+k]/pHi*hi);
+      k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+    ctx.strokeStyle="#22d3ee"; ctx.lineWidth=2.5; ctx.beginPath();
+    for(let k=0;k<nt;k++){ const x=X(k), y=Y(c[k]);
+      k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    ctx.stroke();
+    ctx.strokeStyle="#fbbf24"; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(X(0),Y(1)); ctx.lineTo(X(nt-1),Y(1));
+    ctx.stroke(); ctx.setLineDash([]);
+    $("curve2Info").innerHTML='<span class="sw" style="background:#22d3ee"></span>mA factor (mean 1)'+
+      '<span class="sw" style="background:#8fa6c2"></span>scout attenuation (scaled)';
+  }else if(mode===10){ // centroid z per bin, measured vs truth
+    setCap("capCurve2","Tumour centroid z per phase bin","measured (cyan) vs truth (amber)");
+    const nb=S.resp_bins, c=o.curve2;
+    let hi=5; for(let i=0;i<c.length;i++) hi=Math.max(hi,Math.abs(c[i]));
+    const {ctx,X,Y}=plotFrame(cv,0,nb-1,-hi*1.15,hi*1.15,"phase bin","centroid z (mm)");
+    const series=[[nb,"#fbbf24"],[0,"#22d3ee"]];
+    for(const [off,color] of series){
+      ctx.strokeStyle=color; ctx.lineWidth=2.5; ctx.beginPath();
+      for(let k=0;k<nb;k++){ const x=X(k), y=Y(c[off+k]||0);
+        k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+      ctx.stroke();
+      ctx.fillStyle=color;
+      for(let k=0;k<nb;k++){ ctx.beginPath();
+        ctx.arc(X(k),Y(c[off+k]||0),4,0,7); ctx.fill(); }
+    }
+    $("curve2Info").textContent="measured excursion "+fmt(o.aux[1],1)+
+      " mm · amplitude "+fmt(S.resp_amp_mm,0)+" mm peak · "+fmt(o.nt,0)+" views in selected bin";
+  }else{ // perfusion TACs
+    setCap("capCurve2","Time–attenuation curves","arterial input + tissue enhancement");
+    const nt=Math.round(o.nt)||60, c=o.curve2;
+    let hi=10; for(let i=0;i<c.length;i++) hi=Math.max(hi,c[i]);
+    const {ctx,X,Y}=plotFrame(cv,0,nt-1,0,hi*1.1,"time (s)","ΔHU");
+    const series=[[0,"#f87171"],[nt,"#34d399"],[2*nt,"#fbbf24"]];
+    for(const [off,color] of series){
+      ctx.strokeStyle=color; ctx.lineWidth=2.5; ctx.beginPath();
+      for(let k=0;k<nt;k++){ const x=X(k), y=Y(c[off+k]||0);
+        k===0?ctx.moveTo(x,y):ctx.lineTo(x,y); }
+      ctx.stroke();
+    }
+    ctx.strokeStyle="#8fa6c2"; ctx.setLineDash([5,5]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(X(S.perf_time),Y(0));
+    ctx.lineTo(X(S.perf_time),Y(hi)); ctx.stroke(); ctx.setLineDash([]);
+    $("curve2Info").innerHTML='<span class="sw" style="background:#f87171"></span>AIF'+
+      '<span class="sw" style="background:#34d399"></span>grey matter'+
+      '<span class="sw" style="background:#fbbf24"></span>penumbra (delayed, flattened)';
+  }
+}
+
+/* ================= metrics, status, challenge ================= */
+function stars(score){
+  const n = clamp(Math.round(score/20),0,5);
+  return "★".repeat(n)+"☆".repeat(5-n);
+}
+function renderAll(o){
+  dicomImported=null;
+  const mode=Math.round(o.mode);
+  // Stage captions per mode
+  if(mode===0){
+    setCap("capPhantom","Phantom","ground truth, HU — what is really there");
+    setCap("capSino","Sinogram","Radon transform p(θ, s) = −ln(I/I₀)");
+    setCap("capRecon","Reconstruction","hover to read pixel HU");
+    setCap("capDiff","Difference","reconstruction − phantom, diverging scale");
+  }else if(mode===1){
+    setCap("capPhantom","Phantom","ground truth, HU");
+    setCap("capSino","Sinogram (low kVp)","Radon transform at "+fmt(S.kvp_low,0)+" kVp");
+    setCap("capRecon",["Virtual monoenergetic","Iodine map","Water map"][S.de_view],
+      S.de_view===0?("VMI at "+fmt(S.vmi_kev,0)+" keV, HU"):(S.de_view===1?"mg/mL":"virtual non-contrast, HU"));
+    setCap("capDiff","Difference","VMI − phantom, diverging scale");
+  }else if(mode===2){
+    setCap("capPhantom","Phantom slice","ground truth at z = "+fmt(S.slice_z,2));
+    setCap("capSino","Sinogram (centre row)","cone-beam projections, detector centre row");
+    setCap("capRecon","FDK axial slice","z = "+fmt(S.slice_z,2)+" · hover for HU");
+    setCap("capDiff","Difference","FDK − phantom at this z");
+  }else if(mode===3){
+    setCap("capPhantom","Phantom slice","ground truth at z = "+fmt(S.slice_z,2));
+    setCap("capSino","Helical sinogram","2 rotations, source z advancing");
+    setCap("capRecon","Helical slice",(S.helical_interp?"360LI":"180LI")+
+      " · pitch "+fmt(S.pitch,1)+" · z = "+fmt(S.slice_z,2));
+    setCap("capDiff","Difference","helical − phantom at this z");
+  }else if(mode===5){
+    setCap("capPhantom","Phantom","ground truth, HU");
+    setCap("capSino","Sinogram (all photons)","total-counts projection");
+    setCap("capRecon",["Optimally weighted","Iodine map","Gadolinium map"][S.de_view],
+      S.de_view===0?"CNR-optimal bin combination, HU":"material decomposition, mg/mL");
+    setCap("capDiff","Difference","weighted image − phantom");
+  }else if(mode===6){
+    setCap("capPhantom","Truth at gate phase","ground truth, HU");
+    setCap("capSino","Sinogram (time order)","5 s scan, many heartbeats");
+    setCap("capRecon","Gated reconstruction","phase "+fmt(S.gate_phase*100,0)+"% ± "+
+      fmt(S.gate_width*50,0)+"% R–R · hover for HU");
+    setCap("capDiff","Difference","gated − truth at gate phase");
+  }else if(mode===9){
+    setCap("capPhantom","Phantom","thorax + cartilage, ground truth HU");
+    setCap("capSino","Sinogram (absorption)","Radon transform p(θ, s) = −ln(I/I₀)");
+    setCap("capRecon","Absorption channel","HU — cartilage nodule buried in noise");
+    setCap("capDiff","Difference","absorption − phantom, diverging scale");
+  }else if(mode===10){
+    setCap("capPhantom","Truth at bin centre phase","ground truth, HU, z = "+fmt(S.slice_z,2));
+    setCap("capSino","Sinogram (centre row)","cone-beam projections, detector centre row");
+    setCap("capRecon","Gated FDK axial slice","phase "+fmt(S.resp_phase*100,0)+"% · "+S.resp_bins+" bins · z = "+fmt(S.slice_z,2));
+    setCap("capDiff","Difference","gated − truth at bin centre phase");
+  }else if(mode===7){
+    const st=tcmStackInfo(o);
+    if(st){
+      const nm=TCM_SLICE_NAME[st.sel]||("slice "+st.sel);
+      setCap("capPhantom","Stack slice truth","slice "+st.sel+" · "+nm+", HU");
+      setCap("capSino","Sinogram (selected slice)","full angular × longitudinal TCM");
+      setCap("capRecon","Full-TCM reconstruction",
+        nm+" · mA(z) = "+fmt(st.maZ[st.sel],2)+"× mean");
+      setCap("capDiff","Difference","full TCM − phantom, selected slice");
+    }else{
+      setCap("capPhantom","Phantom","ground truth, HU");
+      setCap("capSino","Sinogram","with tube-current modulation");
+      setCap("capRecon","TCM reconstruction","mean mA = 1, same dose as fixed");
+      setCap("capDiff","Difference","TCM − phantom");
+    }
+  }else if(mode===4){
+    setCap("capPhantom","Truth CBF map","ground-truth perfusion, mL/100g/min");
+    setCap("capSino","—","no sinogram in perfusion mode (frame series instead)");
+    setCap("capRecon",["CBF map","CBV map","MTT map","Frame image"][S.perf_view],
+      ["mL/100g/min","mL/100g","seconds","t = "+fmt(S.perf_time,0)+" s, HU"][S.perf_view]);
+    setCap("capDiff","Difference","CBF estimate − truth");
+  }
+  // Main images
+  if(mode===4){
+    drawMap($("cvPhantom"),o.phantomImg,o.N,o.N,0,60,cmapPerf);
+    if(S.perf_view===3) drawHU($("cvRecon"),o.reconImg,o.N,winW,winL);
+    else drawMap($("cvRecon"),o.reconImg,o.N,o.N,0,
+      [60,6,20,60][S.perf_view],cmapPerf);
+    // diff of CBF (extra: recon may be another map; use aux-free approx via phantom vs recon only for CBF view)
+    if(S.perf_view===0) drawDiff($("cvDiff"),o.reconImg,o.phantomImg,o.N);
+    else drawMap($("cvDiff"),o.extra1,o.N,o.N,winL-winW/2,winL+winW/2,null);
+    // sinogram canvas: show frame image instead
+    drawMap($("cvSino"),o.extra1,o.N,o.N,winL-winW/2,winL+winW/2,null);
+    $("sinoInfo").textContent="frame at t="+fmt(S.perf_time,0)+" s";
+  }else{
+    drawHU($("cvPhantom"), o.phantomImg, o.N, winW, winL);
+    if(mode===5 && S.de_view>=1)
+      drawMap($("cvRecon"),o.reconImg,o.N,o.N,0,20,cmapHot);
+    else if(mode===1 && S.de_view===1)
+      drawMap($("cvRecon"),o.reconImg,o.N,o.N,0,8,cmapHot);
+    else
+      drawHU($("cvRecon"), o.reconImg, o.N, winW, winL);
+    drawDiff($("cvDiff"), o.reconImg, o.phantomImg, o.N);
+    drawSinogram(o);
+  }
+  renderExtras(o);
+  drawProfile(o); drawSpectrum(o); drawFilter(o); drawRmseCurve(o);
+  drawCurve2(o);
+  drawGantry(o);
+
+  $("phantomInfo").textContent = (mode===7 && tcmStackInfo(o))
+    ? "16-slice body stack (phantom selector ignored)"
+    : (mode===0||mode===1||mode===5||mode===7)
+    ? (PHANTOM_NAME[Math.round(o.phantom)]||"phantom")
+    : MODE_NAME[mode];
+  $("reconInfo").textContent = mode===4
+    ? "CBF normal "+fmt(o.aux[0],0)+" · isch "+fmt(o.aux[1],0)+" mL/100g/min"
+    : (Math.round(o.method)===1 ? "SART ×"+fmt(o.iterDone,0)
+      : Math.round(o.method)===2 ? "TV ×"+fmt(o.iterDone,0)
+      : Math.round(o.method)===3 ? "MBIR ×"+fmt(o.iterDone,0)
+      : Math.round(o.method)===4 ? "Learned PnP ×"+fmt(o.iterDone,0)
+      : "FBP · "+FILTER_NAME[Math.round(o.filter)])+
+      " · "+fmt(o.reconMin,0)+"…"+fmt(o.reconMax,0)+" HU";
+
+  // Metric cards, relabelled per mode
+  $("mScore").innerHTML = fmt(o.score,0)+'<span class="unit"> / 100</span>';
+  $("scoreStars").textContent = stars(o.score);
+  $("mScoreSub").textContent = "dose efficiency "+fmt(o.doseEff,2)+" · score per unit dose";
+  const card=(nameId,name,capId,cap)=>{ $(nameId).textContent=name; if(capId) $(capId).textContent=cap; };
+  if(mode===1){
+    card("nameRmse","VMI RMSE","capRmse","virtual monoenergetic vs truth");
+    card("nameNoise","VMI noise",null);
+    card("nameCnr","Iodine CNR",null);
+    card("nameStreak","Noise amplification","capStreak","decomposition noise vs single-energy (theory "+fmt(o.aux[4],2)+"×)");
+    card("nameCupping","Iodine, lesion","capCupping","quantified concentration (truth 3 mg/mL)");
+    card("nameEdge","VMI lesion HU","capEdge","at "+fmt(S.vmi_kev,0)+" keV — try 40 keV");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in uniform tissue";
+    $("mCnr").textContent = fmt(o.aux[2],2);
+    $("mCnrSub").textContent = "iodine map: lesion "+fmt(o.aux[0],2)+" vs bg "+fmt(o.aux[1],2)+" mg/mL";
+    $("mStreak").innerHTML = fmt(o.aux[3],2)+'<span class="unit"> ×</span>';
+    $("mCupping").innerHTML = fmt(o.aux[0],2)+'<span class="unit"> mg/mL</span>';
+    $("mEdge").innerHTML = fmt(o.aux[7],0)+'<span class="unit"> HU</span>';
+  }else if(mode===2){
+    card("nameRmse","Centre RMSE","capRmse","z=0 slice vs truth — FDK exact plane");
+    card("nameNoise","Noise",null);
+    card("nameCnr","Lesion CNR",null);
+    card("nameStreak","Disc HU z=0.30","capStreak","truth 450 — Feldkamp HU drop");
+    card("nameCupping","Sphere HU z=0.35","capCupping","truth 350, matched pair with z=0");
+    card("nameEdge","Sphere HU z=0","capEdge","truth 350 — centre-plane recovery");
+    $("mRmse").innerHTML = fmt(o.aux[0],1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in uniform tissue";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "tumour vs background, centre slice";
+    $("mStreak").innerHTML = fmt(o.aux[2],0)+'<span class="unit"> HU</span>';
+    $("mCupping").innerHTML = fmt(o.aux[4],0)+'<span class="unit"> HU</span>';
+    $("mEdge").innerHTML = fmt(o.aux[3],0)+'<span class="unit"> HU</span>';
+  }else if(mode===3){
+    card("nameRmse","Slice RMSE","capRmse","at z = "+fmt(S.slice_z,2)+" vs truth");
+    card("nameNoise","Noise",null);
+    card("nameCnr","Lesion CNR",null);
+    card("nameStreak","Windmill index","capStreak","streaks from z-varying anatomy");
+    card("nameCupping","SSP FWHM","capCupping","effective slice thickness");
+    card("nameEdge","Over-ranging","capEdge","dose factor vs axial scan");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in uniform tissue";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "lesion vs background";
+    $("mStreak").innerHTML = fmt(o.streak,1)+'<span class="unit"> HU</span>';
+    $("mCupping").innerHTML = fmt(o.aux[0],2)+'<span class="unit"> mm</span>';
+    $("mEdge").innerHTML = fmt(o.aux[2],3)+'<span class="unit"> ×</span>';
+  }else if(mode===4){
+    card("nameRmse","CBF RMSE","capRmse","estimated vs truth CBF, brain mask");
+    card("nameNoise","Frame noise",null);
+    card("nameCnr","Deficit CNR",null);
+    card("nameStreak","CBF ratio","capStreak","ischemic / normal (truth ≈ 0.35)");
+    card("nameCupping","MTT ischemic","capCupping","prolonged transit = penumbra sign");
+    card("nameEdge","MTT normal","capEdge","mean transit time");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> mL/100g/min</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "per-frame grain (60 frames)";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "CBF deficit vs map noise";
+    $("mStreak").innerHTML = fmt(o.aux[7],2);
+    $("mCupping").innerHTML = fmt(o.aux[5],1)+'<span class="unit"> s</span>';
+    $("mEdge").innerHTML = fmt(o.aux[4],1)+'<span class="unit"> s</span>';
+  }else if(mode===5){
+    card("nameRmse","Weighted RMSE","capRmse","optimally weighted image vs truth");
+    card("nameNoise","Noise",null);
+    card("nameCnr","PCD CNR",null);
+    card("nameStreak","EID CNR","capStreak","energy-integrating detector, matched dose");
+    card("nameCupping","Iodine insert","capCupping","truth 18 mg/mL");
+    card("nameEdge","Gadolinium insert","capEdge","truth 18 mg/mL, K-edge material");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in uniform tissue";
+    $("mCnr").textContent = fmt(o.aux[2],2);
+    $("mCnrSub").textContent = "optimal weighting gain "+fmt(o.aux[2]/Math.max(o.aux[3],0.01),2)+"× vs EID";
+    $("mStreak").textContent = fmt(o.aux[3],2);
+    $("mCupping").innerHTML = fmt(o.aux[0],1)+'<span class="unit"> mg/mL</span>';
+    $("mEdge").innerHTML = fmt(o.aux[1],1)+'<span class="unit"> mg/mL</span>';
+  }else if(mode===6){
+    card("nameRmse","Gated RMSE","capRmse","vs truth at gate phase");
+    card("nameNoise","Noise",null);
+    card("nameCnr","Plaque CNR",null);
+    card("nameStreak","Agatston (gated)","capStreak","truth "+fmt(o.aux[1],0)+" · ungated "+fmt(o.aux[2],0));
+    card("nameCupping","Plaque peak","capCupping","gated HU (ungated "+fmt(o.aux[6],0)+")");
+    card("nameEdge","Gated views","capEdge","of "+fmt(3*S.views,0)+" acquired");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "fewer views in gate = more grain";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "plaque vs background";
+    $("mStreak").textContent = fmt(o.aux[0],0);
+    $("mCupping").innerHTML = fmt(o.aux[5],0)+'<span class="unit"> HU</span>';
+    $("mEdge").textContent = fmt(o.aux[3],0);
+  }else if(mode===7){
+    const st=tcmStackInfo(o);
+    if(st){
+      card("nameRmse","Slice RMSE","capRmse",
+        "selected slice vs truth · "+(TCM_SLICE_NAME[st.sel]||""));
+      card("nameNoise","Mean slice noise (full)",null);
+      card("nameCnr","Lesion CNR (slice)",null);
+      card("nameStreak","Dose saving (full)","capStreak",
+        "matched mean noise · angular-only "+fmt(st.sum[0]*100,1)+"%");
+      card("nameCupping","Organ proxy (mean)","capCupping",
+        "lens/thyroid/breast, fixed = "+fmt(o.aux[4],3)+" · not dosimetry");
+      card("nameEdge","Noise CV along z","capEdge",
+        "fixed-mA CV "+fmt(st.sum[2],2)+" · lower = more uniform");
+      $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+      $("mNoise").innerHTML = fmt(o.aux[0],1)+'<span class="unit"> HU</span>';
+      $("mNoiseSub").textContent = "fixed "+fmt(o.aux[1],1)+
+        " · angular-only "+fmt(st.sum[5],1)+" HU (seed-difference)";
+      $("mCnr").textContent = fmt(o.cnr,2);
+      $("mCnrSub").textContent = "lesion vs background, selected slice";
+      $("mStreak").innerHTML = fmt(o.aux[2]*100,1)+'<span class="unit"> %</span>';
+      $("mCupping").textContent = fmt(o.aux[3],3);
+      $("mEdge").textContent = fmt(st.sum[4],2);
+    }else{
+      card("nameRmse","TCM RMSE","capRmse","vs ground truth");
+      card("nameNoise","Noise (TCM)",null);
+      card("nameCnr","Lesion CNR",null);
+      card("nameStreak","Dose saving","capStreak","at matched noise vs fixed-mA");
+      card("nameCupping","Organ dose proxy","capCupping","anterior, fixed-mA = "+fmt(o.aux[4],3));
+      card("nameEdge","mA range","capEdge","modulation factor min–max");
+      $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+      $("mNoise").innerHTML = fmt(o.aux[0],1)+'<span class="unit"> HU</span>';
+      $("mNoiseSub").textContent = "seed-difference · fixed-mA "+fmt(o.aux[1],1)+" HU";
+      $("mCnr").textContent = fmt(o.cnr,2);
+      $("mCnrSub").textContent = "lesion vs background";
+      $("mStreak").innerHTML = fmt(o.aux[2]*100,1)+'<span class="unit"> %</span>';
+      $("mCupping").textContent = fmt(o.aux[3],3);
+      $("mEdge").textContent = fmt(o.aux[5],2)+"–"+fmt(o.aux[6],2);
+    }
+  }else if(mode===9){
+    card("nameRmse","Absorption RMSE","capRmse","absorption channel vs ground truth");
+    card("nameNoise","Absorption noise",null);
+    card("nameCnr","Phase CNR (cartilage)",null);
+    card("nameStreak","Lung dark-field ε","capStreak","truth "+fmt(o.aux[4],3)+" cm⁻¹ at this emphysema setting");
+    card("nameCupping","Cartilage density","capCupping","% vs water, truth +6.5% (absorption +12 HU)");
+    card("nameEdge","Phase noise","capEdge","muscle ROI grain, % density");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in muscle ROI (absorption)";
+    $("mCnr").textContent = fmt(o.aux[0],2);
+    $("mCnrSub").textContent = "absorption CNR "+fmt(o.aux[1],2)+" · phase advantage "+
+      fmt(o.aux[2],1)+"×";
+    $("mStreak").innerHTML = fmt(o.aux[3],3)+'<span class="unit"> cm⁻¹</span>';
+    $("mCupping").innerHTML = fmt(o.aux[5],1)+'<span class="unit"> %</span>';
+    $("mEdge").innerHTML = fmt(o.aux[6],2)+'<span class="unit"> %</span>';
+  }else if(mode===10){
+    card("nameRmse","Gated slice RMSE","capRmse","vs truth at bin centre phase");
+    card("nameNoise","Noise",null);
+    card("nameCnr","Tumour CNR",null);
+    card("nameStreak","Centroid error","capStreak","gated vs truth at bin centre · excursion "+fmt(o.aux[1],1)+" mm");
+    card("nameCupping","ITV / GTV","capCupping","ITV "+fmt(o.aux[4],1)+" cm³ vs GTV "+fmt(o.aux[5],1)+" cm³ — margin motion forces");
+    card("nameEdge","Gated/ungated RMSE","capEdge","sparsity cost · "+fmt(o.nt,0)+" views in bin");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in opposite lung (sparse-view streaks)";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "tumour peak gated "+fmt(o.aux[3],0)+" vs ungated "+fmt(o.aux[2],0)+" HU";
+    $("mStreak").innerHTML = fmt(o.aux[0],2)+'<span class="unit"> mm</span>';
+    $("mCupping").innerHTML = fmt(o.aux[6],2)+'<span class="unit"> ×</span>';
+    $("mEdge").innerHTML = fmt(o.aux[7],2)+'<span class="unit"> ×</span>';
+  }else{
+    card("nameRmse","RMSE","capRmse","error vs. ground truth — lower is truer");
+    card("nameNoise","Noise",null);
+    card("nameCnr","Lesion CNR",null);
+    card("nameStreak","Streak index","capStreak","metal / photon-starvation streaks");
+    card("nameCupping","Cupping","capCupping","beam-hardening dip in the middle");
+    card("nameEdge","Edge width","capEdge","sharpness — smaller is crisper");
+    $("mRmse").innerHTML = fmt(o.rmse,1)+'<span class="unit"> HU</span>';
+    $("mNoise").innerHTML = fmt(o.noise,1)+'<span class="unit"> HU</span>';
+    $("mNoiseSub").textContent = "grain in uniform tissue · theory "+fmt(o.noiseTheory,1)+" HU";
+    $("mCnr").textContent = fmt(o.cnr,2);
+    $("mCnrSub").textContent = "lesion "+fmt(o.lesion,0)+" vs background "+fmt(o.background,0)+
+      " HU · theory "+fmt(o.cnrTheory,2);
+    $("mStreak").innerHTML = fmt(o.streak,1)+'<span class="unit"> HU</span>';
+    $("mCupping").innerHTML = fmt(o.cupping,1)+'<span class="unit"> HU</span>';
+    $("mEdge").innerHTML = fmt(o.edge,2)+'<span class="unit"> mm</span>';
+  }
+  $("mDose").innerHTML = fmt(o.dose,2)+'<span class="unit"> mGy</span>';
+  $("mDoseSub").textContent = "what the patient pays · min transmission "+fmt(o.minTrans*100,3)+"%";
+  $("doseReadout").textContent = "≈ "+fmt(o.dose,2)+" mGy at current settings (from core)";
+
+  const used=Math.round(o.usedEff);
+  $("status").className="";
+  $("status").textContent =
+    MODE_NAME[mode]+" · "+
+    (mode===0||mode===1 ? (PHANTOM_NAME[Math.round(o.phantom)]||"")+" · " : "")+
+    (Math.round(o.geometry)===1?"fan":"parallel")+"-beam · "+
+    (Math.round(o.method)===1?"SART":Math.round(o.method)===2?"TV":Math.round(o.method)===3?"MBIR":Math.round(o.method)===4?"Learned PnP":"FBP")+" · "+
+    used+"/"+o.V+" views × "+o.R+" det · "+fmt(o.range,0)+"° · "+
+    fmt(o.kvp,0)+" kVp "+(Math.round(o.mono)===1?"mono":"poly")+" · I₀=10^"+fmt(o.log10i0,1)+
+    (o.motion>0?" · motion "+fmt(o.motion,1)+" mm":"")+
+    (Math.round(o.mar)?" · MAR":"")+(Math.round(o.bhc)?" · BHC":"")+
+    (S.mocomp&&mode===0?" · mocomp (est "+fmt(o.aux[0],1)+" mm)":"")+
+    (S.scatter_frac>0?" · scatter "+fmt(S.scatter_frac,2)+(S.scatter_corr?" corrected":""):"")+
+    (S.bowtie>0?" · bowtie "+fmt(S.bowtie,1):"")+
+    " · seed "+S.seed;
+  $("mocompInfo").textContent = (S.mocomp && mode===0)
+    ? "estimated motion amplitude "+fmt(o.aux[0],1)+" mm (from sinogram COM)"
+    : "";
+  updateSnapshotInfo();
+  updateChallenge(o);
+  updateCampaign(o);
+}
+
+const CHALLENGES = {
+  lowdose:{
+    title:"Low-dose screening",
+    goal:"<b>Goal:</b> keep the lesion detectable — <b>CNR ≥ 3</b> — while holding photon flux at "+
+      "<b>I₀ ≤ 10^4.6</b> per ray. You start at 10^4.3 with a sharp Shepp–Logan filter. "+
+      "Hint: grain, not sharpness, is your enemy — try Hann / a lower cutoff, or SART with a stronger prior.",
+    apply(){ Object.assign(S,{phantom:1,geometry:1,method:0,views:180,rays:256,filter:2,cutoff:1,
+      log10_i0:4.3,kvp:120,mono:0,motion_mm:0,motion_type:0,range_deg:360,mar:0,bhc:0}); },
+    judge(o){
+      const okFlux = S.log10_i0<=4.6, okCnr = o.cnr>=3;
+      return {pass:okFlux&&okCnr,
+        text:"CNR "+fmt(o.cnr,2)+" / 3 · I₀=10^"+fmt(S.log10_i0,1)+" (≤10^4.6) · dose "+
+          fmt(o.dose,2)+" mGy · score "+fmt(o.score,0)};
+    }
+  },
+  metal:{
+    title:"Metal hip",
+    goal:"<b>Goal:</b> tame the hip-prosthesis streaks to <b>streak index ≤ 80 HU</b> on the pelvis phantom. "+
+      "Hint: the rays through metal carry almost no photons — MAR exists precisely to stop them poisoning "+
+      "the image; BHC and a higher kVp help too. Watch the difference image.",
+    apply(){ Object.assign(S,{phantom:4,geometry:1,method:0,views:180,rays:256,filter:2,cutoff:1,
+      log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,range_deg:360,mar:0,bhc:0}); },
+    judge(o){
+      const okPhantom = S.phantom===4, okStreak = o.streak<=80;
+      return {pass:okPhantom&&okStreak,
+        text:"streak "+fmt(o.streak,1)+" / 80 HU · RMSE "+fmt(o.rmse,1)+" HU · MAR "+
+          (S.mar?"on":"off")+" · score "+fmt(o.score,0)};
+    }
+  },
+  restless:{
+    title:"Restless patient",
+    goal:"<b>Goal:</b> the patient is breathing with <b>4 mm</b> amplitude and will not stop — keep "+
+      "<b>RMSE ≤ 120 HU</b> anyway (motion must stay ≥ 3 mm). Filters and views alone only reach ~175 HU. "+
+      "Hint: the sinogram itself betrays the motion — its centre of mass wobbles. "+
+      "Turn on <b>motion compensation</b> and let the scanner estimate and undo the shift per view.",
+    apply(){ Object.assign(S,{mode:0,phantom:1,geometry:1,method:0,views:180,rays:256,filter:1,cutoff:1,
+      log10_i0:5.3,kvp:120,mono:0,motion_mm:4,motion_type:3,range_deg:360,mar:0,bhc:0,mocomp:0}); },
+    judge(o){
+      const okMotion = S.motion_mm>=3 && S.motion_type!==0, okRmse = o.rmse<=120;
+      return {pass:okMotion&&okRmse,
+        text:"RMSE "+fmt(o.rmse,1)+" / 120 HU · motion "+fmt(S.motion_mm,1)+" mm "+
+          MOTION_NAME[S.motion_type]+" · CNR "+fmt(o.cnr,2)+" · score "+fmt(o.score,0)};
+    }
+  },
+  sparse:{
+    title:"Sparse-view fast scan",
+    goal:"<b>Goal:</b> a fast thorax scan with <b>≤ 60 views</b> that still lands at <b>RMSE ≤ 80 HU</b>. "+
+      "You start at 45 views with FBP — note the streaks. Hint: analytic FBP assumes dense angular sampling; "+
+      "SART with a smoothing prior — or TV, which preserves edges — is built for exactly this undersampling.",
+    apply(){ Object.assign(S,{phantom:2,geometry:1,method:0,views:45,rays:256,filter:2,cutoff:1,
+      log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,range_deg:360,mar:0,bhc:0}); },
+    judge(o){
+      const okViews = S.views<=60, okRmse = o.rmse<=80;
+      return {pass:okViews&&okRmse,
+        text:"RMSE "+fmt(o.rmse,1)+" / 80 HU · "+S.views+" views (≤60) · dose "+
+          fmt(o.dose,2)+" mGy · score "+fmt(o.score,0)};
+    }
+  },
+  deiodine:{
+    title:"Dual-energy iodine",
+    goal:"<b>Goal:</b> quantify the tumour's iodine with <b>iodine-map CNR ≥ 1.2</b> at "+
+      "<b>dose ≤ 22 mGy</b>. You start with a timid 100/120 kVp pair — the spectra barely differ, "+
+      "so decomposition noise explodes. Hint: spectral separation is everything; widen the kVp gap.",
+    apply(){ Object.assign(S,{mode:1,phantom:1,geometry:1,method:0,views:180,rays:256,
+      filter:2,cutoff:1,log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,
+      range_deg:360,mar:0,bhc:0,kvp_low:100,kvp_high:120,vmi_kev:70,de_view:1,
+      scatter_frac:0,bowtie:0}); },
+    judge(o){
+      const ok = S.mode===1 && o.aux[2]>=1.2 && o.dose<=22;
+      return {pass:ok,
+        text:"iodine CNR "+fmt(o.aux[2],2)+" / 1.2 · tumour "+fmt(o.aux[0],2)+
+          " mg/mL (truth 3) · noise amp "+fmt(o.aux[3],2)+"× · dose "+fmt(o.dose,1)+" mGy"};
+    }
+  },
+  stroke:{
+    title:"Stroke perfusion",
+    goal:"<b>Goal:</b> detect the ischemic territory — <b>CBF ratio ≤ 0.55</b> — at "+
+      "<b>total dose ≤ 100 mGy</b>. You start at I₀=10^4.3 per frame: the deficit is washed out by noise. "+
+      "Hint: raise flux (dose) only as much as needed; deconvolution amplifies frame noise brutally.",
+    apply(){ Object.assign(S,{mode:4,phantom:1,geometry:1,method:0,views:180,rays:256,
+      grid:128,log10_i0:4.3,kvp:120,mono:0,motion_mm:0,motion_type:0,
+      perf_view:0,perf_time:20,scatter_frac:0,bowtie:0}); },
+    judge(o){
+      const ok = S.mode===4 && o.aux[7]<=0.55 && o.dose<=100;
+      return {pass:ok,
+        text:"CBF ratio "+fmt(o.aux[7],2)+" / 0.55 · CBF normal "+fmt(o.aux[0],0)+
+          " isch "+fmt(o.aux[1],0)+" · MTT isch "+fmt(o.aux[5],1)+" s · dose "+fmt(o.dose,0)+" mGy"};
+    }
+  },
+  kedge:{
+    title:"K-edge separation",
+    goal:"<b>Goal:</b> separate the iodine and gadolinium inserts (both 18 mg/mL) — recover "+
+      "<b>iodine 14–22</b> and <b>gadolinium 14–22 mg/mL</b> with <b>Gd cross-talk at the iodine insert ≤ 3 mg/mL</b>. "+
+      "You start with 2 energy bins: three materials (water/iodine/Gd) cannot be separated with two measurements, "+
+      "and the numbers explode. Hint: more bins — the first threshold sits at the Gd K-edge (50.2 keV). "+
+      "Charge sharing will ruin it again if you turn it up.",
+    apply(){ Object.assign(S,{mode:5,phantom:5,geometry:1,method:0,views:180,rays:256,
+      filter:2,cutoff:1,log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,
+      range_deg:360,mar:0,bhc:0,mocomp:0,pcd_bins:2,charge_sharing:0,pileup:0,de_view:0}); },
+    judge(o){
+      const ok = S.mode===5 && o.aux[0]>=14 && o.aux[0]<=22 &&
+        o.aux[1]>=14 && o.aux[1]<=22 && o.aux[6]<=3;
+      return {pass:ok,
+        text:"iodine "+fmt(o.aux[0],1)+" mg/mL · Gd "+fmt(o.aux[1],1)+
+          " mg/mL · cross-talk "+fmt(o.aux[6],1)+" mg/mL · "+S.pcd_bins+" bins"};
+    }
+  },
+  cardiac:{
+    title:"Freeze the heart",
+    goal:"<b>Goal:</b> at <b>95 bpm</b>, score the coronary calcium within <b>15% of truth</b> with "+
+      "<b>plaque peak ≥ 1100 HU</b> and a <b>gate width ≤ 25%</b> of the R–R interval. You start gated on "+
+      "systole (35%) with a wide 50% window — the plaque smears and under-scores. "+
+      "Hint: diastole (~75%) is the quiet phase; narrower window = sharper but noisier.",
+    apply(){ Object.assign(S,{mode:6,phantom:2,geometry:1,method:0,views:360,rays:256,
+      filter:2,cutoff:1,log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,
+      range_deg:360,mar:0,bhc:0,mocomp:0,heart_rate:95,gate_phase:0.35,gate_width:0.5}); },
+    judge(o){
+      const ratio=o.aux[0]/Math.max(o.aux[1],0.01);
+      const ok = S.mode===6 && Math.abs(ratio-1)<=0.15 &&
+        o.aux[5]>=1100 && S.gate_width<=0.25;
+      return {pass:ok,
+        text:"Agatston "+fmt(o.aux[0],0)+" / truth "+fmt(o.aux[1],0)+
+          " · peak "+fmt(o.aux[5],0)+" HU · gate "+fmt(S.gate_phase*100,0)+
+          "% ± "+fmt(S.gate_width*50,0)+"%"};
+    }
+  },
+  tcm:{
+    title:"Dose modulation",
+    goal:"<b>Goal:</b> on the elliptical pelvis, reach <b>dose saving ≥ 10% at matched noise</b> while keeping the "+
+      "<b>anterior organ-dose proxy ≤ 0.30</b> (fixed-mA = 0.363). You start with timid 0.1 modulation. "+
+      "Hint: the scout knows which angles are thick — spend photons there, save them on thin angles. "+
+      "Organ sparing cuts anterior dose but can cost noise; find the balance.",
+    apply(){ Object.assign(S,{mode:7,phantom:4,geometry:1,method:0,views:180,rays:256,
+      filter:2,cutoff:1,log10_i0:5.3,kvp:120,mono:0,motion_mm:0,motion_type:0,
+      range_deg:360,mar:0,bhc:0,mocomp:0,tcm_strength:0.1,organ_sparing:0,tcm_longitudinal:0}); },
+    judge(o){
+      const ok = S.mode===7 && o.aux[2]>=0.10 && o.aux[3]<=0.30;
+      return {pass:ok,
+        text:"dose saving "+fmt(o.aux[2]*100,1)+"% · organ proxy "+fmt(o.aux[3],3)+
+          " · noise "+fmt(o.aux[0],1)+" vs fixed "+fmt(o.aux[1],1)+" HU"};
+    }
+  }
+};
+function updateChallenge(o){
+  const box=$("challengeVerdict");
+  if(!activeChallenge || !CHALLENGES[activeChallenge]){ box.textContent=""; return; }
+  const ch=CHALLENGES[activeChallenge], r=ch.judge(o);
+  box.innerHTML = (r.pass?'<span class="pass">✓ PASS</span> ':'<span class="fail">✗ not yet</span> ')+r.text;
+}
+
+/* ================= simulation scheduling (debounce + latest-wins queue) ================= */
+let simRunning=false, simPending=false, debounceTimer=null;
+function params(over){
+  return Object.assign({}, S, over||{});
+}
+async function runSim(over){
+  if(simRunning){ simPending=true; return; }
+  simRunning=true;
+  $("busy").style.visibility="visible";
+  try{
+    const flat = await simRaw(params(over));
+    last = decode(flat);
+    renderAll(last);
+  }catch(err){
+    console.error(err);
+    const st=$("status"); st.className="err";
+    st.textContent="⚠ Core unreachable ("+(err&&err.message?err.message:err)+"). "+
+      (wasm?"The WASM core failed to run."
+           :"Start the desktop GUI executable (it serves /api/sim), or open the WASM build.");
+  }finally{
+    simRunning=false;
+    $("busy").style.visibility="hidden";
+    if(simPending){ simPending=false; runSim(); }
+  }
+}
+function scheduleSim(){
+  clearTimeout(debounceTimer);
+  debounceTimer=setTimeout(()=>runSim(),30);
+}
+
+/* ================= controls ================= */
+function setSeg(id,val){
+  document.querySelectorAll("#"+id+" button").forEach(b=>
+    b.classList.toggle("on", Number(b.dataset.v)===Number(val)));
+}
+function syncControls(){
+  $("selPhantom").value=String(S.phantom);
+  $("phantomDesc").textContent=PHANTOM_DESC[S.phantom];
+  setSeg("segGeometry",S.geometry);
+  setSeg("segMono",S.mono);
+  setSeg("segMethod",S.method);
+  $("inViews").value=S.views;   $("valViews").textContent=S.views;
+  $("inRays").value=S.rays;     $("valRays").textContent=S.rays;
+  $("inRange").value=S.range_deg;
+  $("valRange").textContent=S.range_deg+"°"+(S.range_deg<180?" (limited-angle)":"");
+  $("inKvp").value=S.kvp;       $("valKvp").textContent=S.kvp+" kVp";
+  $("inI0").value=S.log10_i0;
+  $("valI0").textContent="10^"+fmt(S.log10_i0,1)+" ≈ "+
+    Math.round(Math.pow(10,S.log10_i0)).toLocaleString("en-US")+" photons";
+  $("selMotion").value=String(S.motion_type);
+  $("inMotion").value=S.motion_mm;
+  $("valMotion").textContent=fmt(S.motion_mm,1)+" mm";
+  $("selFilter").value=String(S.filter);
+  $("inCutoff").value=S.cutoff; $("valCutoff").textContent=fmt(S.cutoff,2)+" × Nyquist";
+  $("inIter").value=S.iterations; $("valIter").textContent=S.iterations;
+  $("inPrior").value=S.prior;   $("valPrior").textContent=fmt(S.prior,2);
+  $("chkMar").checked=!!S.mar;
+  $("chkBhc").checked=!!S.bhc;
+  $("selGrid").value=String(S.grid);
+  $("seedVal").textContent="seed "+S.seed;
+  // Learned PnP starts from the FBP image, so the filter controls
+  // stay visible for method 4 alongside rounds/strength.
+  $("fbpControls").style.display  = (S.method===0 || S.method===4) ? "" : "none";
+  $("sartControls").style.display = S.method>=1 ? "" : "none";
+  $("priorLabel").textContent = S.method===2 ? "TV strength"
+    : S.method===3 ? "MBIR prior strength"
+    : S.method===4 ? "Denoiser strength (0.30 = full)"
+    : "Smoothing-prior strength";
+  $("iterLabel").textContent = S.method===2 ? "TV iterations"
+    : S.method===3 ? "MBIR iterations"
+    : S.method===4 ? "PnP rounds (max 6)" : "SART iterations";
+  // v0.2 controls
+  setSeg("segMode",S.mode);
+  $("modeNote").textContent = MODE_NOTE[S.mode];
+  $("panelDE").style.display = S.mode===1 ? "" : "none";
+  $("panelCone").style.display = S.mode===2 ? "" : "none";
+  $("panelHelical").style.display = S.mode===3 ? "" : "none";
+  $("panelPerf").style.display = S.mode===4 ? "" : "none";
+  setSeg("segDeView",S.de_view);
+  setSeg("segHInterp",S.helical_interp);
+  setSeg("segPerfView",S.perf_view);
+  $("inKvpLow").value=S.kvp_low;   $("valKvpLow").textContent=S.kvp_low+" kVp";
+  $("inKvpHigh").value=S.kvp_high; $("valKvpHigh").textContent=S.kvp_high+" kVp";
+  $("inVmi").value=S.vmi_kev;      $("valVmi").textContent=S.vmi_kev+" keV";
+  $("inCone").value=S.cone_deg;    $("valCone").textContent="±"+S.cone_deg+"°";
+  $("inSliceZ").value=S.slice_z;   $("valSliceZ").textContent="z = "+fmt(S.slice_z,2);
+  $("inSliceZH").value=S.slice_z;  $("valSliceZH").textContent="z = "+fmt(S.slice_z,2);
+  $("inScatter").value=S.scatter_frac;
+  $("valScatter").textContent=fmt(S.scatter_frac,2);
+  $("chkScorr").checked=!!S.scatter_corr;
+  $("inBowtie").value=S.bowtie;    $("valBowtie").textContent=fmt(S.bowtie,1);
+  $("inPitch").value=S.pitch;      $("valPitch").textContent=fmt(S.pitch,1);
+  $("inSliceMm").value=S.slice_mm; $("valSliceMm").textContent=S.slice_mm+" mm";
+  $("inPerfTime").value=S.perf_time;
+  $("valPerfTime").textContent=fmt(S.perf_time,0)+" s";
+  // v0.3 controls
+  $("panelPCD").style.display = S.mode===5 ? "" : "none";
+  $("panelCardiac").style.display = S.mode===6 ? "" : "none";
+  $("panelTCM").style.display = S.mode===7 ? "" : "none";
+  $("panelPhase").style.display = S.mode===9 ? "" : "none";
+  $("panel4D").style.display = S.mode===10 ? "" : "none";
+  setSeg("segRespBins",S.resp_bins);
+  $("inRespAmp").value=S.resp_amp_mm;
+  $("valRespAmp").textContent=fmt(S.resp_amp_mm,0)+" mm peak ("+fmt(2*S.resp_amp_mm,0)+" mm travel)";
+  $("inRespPhase").value=S.resp_phase*100;
+  $("valRespPhase").textContent=fmt(S.resp_phase*100,0)+"% of cycle";
+  $("inSliceZ4D").value=S.slice_z;
+  $("valSliceZ4D").textContent="z = "+fmt(S.slice_z,3);
+  $("inEmphysema").value=S.emphysema;
+  $("valEmphysema").textContent = S.emphysema<=0.01 ? "healthy"
+    : S.emphysema>=0.99 ? "severe emphysema"
+    : fmt(S.emphysema*100,0)+"% destruction";
+  $("inVisibility").value=S.grating_visibility;
+  $("valVisibility").textContent="V₀ = "+fmt(S.grating_visibility,2);
+  setSeg("segPcdBins",S.pcd_bins); setSeg("segPcdView",S.de_view);
+  $("inChargeSharing").value=S.charge_sharing;
+  $("valChargeSharing").textContent=fmt(S.charge_sharing,2);
+  $("inPileup").value=S.pileup; $("valPileup").textContent=fmt(S.pileup,2);
+  $("inHeartRate").value=S.heart_rate;
+  $("valHeartRate").textContent=fmt(S.heart_rate,0)+" bpm";
+  $("inGatePhase").value=S.gate_phase*100;
+  $("valGatePhase").textContent=fmt(S.gate_phase*100,0)+"% R–R";
+  $("inGateWidth").value=S.gate_width*100;
+  $("valGateWidth").textContent=fmt(S.gate_width*100,0)+"% R–R";
+  $("inTcm").value=S.tcm_strength; $("valTcm").textContent=fmt(S.tcm_strength,2);
+  $("inTcmLong").value=S.tcm_longitudinal;
+  $("valTcmLong").textContent=S.tcm_longitudinal<=0.01
+    ? "0 · single slice" : fmt(S.tcm_longitudinal,2)+" · stack";
+  $("inTcmSlice").value=S.tcm_slice;
+  $("valTcmSlice").textContent=S.tcm_slice+" · "+
+    (TCM_SLICE_NAME[S.tcm_slice]||"");
+  $("inOrganSparing").value=S.organ_sparing;
+  $("valOrganSparing").textContent=fmt(S.organ_sparing,2);
+  $("chkMocomp").checked=!!S.mocomp;
+}
+function bindSeg(id,key){
+  document.querySelectorAll("#"+id+" button").forEach(b=>{
+    b.addEventListener("click",()=>{
+      S[key]=Number(b.dataset.v); syncControls(); scheduleSim();
+    });
+  });
+}
+function bindRange(id,key,parse){
+  $(id).addEventListener("input",e=>{
+    S[key]=parse?parse(e.target.value):Number(e.target.value);
+    syncControls(); scheduleSim();
+  });
+}
+function bindControls(){
+  $("selPhantom").addEventListener("change",e=>{
+    if(CAMP.active) exitCampaign();
+    S.phantom=Number(e.target.value); syncControls(); scheduleSim();
+  });
+  bindSeg("segGeometry","geometry");
+  bindSeg("segMono","mono");
+  document.querySelectorAll("#segMethod button").forEach(b=>{
+    b.addEventListener("click",()=>{
+      S.method=Number(b.dataset.v);
+      if(S.method===2 && S.prior<0.3){ S.prior=0.4; S.iterations=15; }
+      if(S.method===3){ S.iterations=Math.min(S.iterations,10);
+        if(S.prior<0.1) S.prior=0.2; }
+      if(S.method===4){ S.iterations=3; S.prior=0.3; }
+      syncControls(); scheduleSim();
+    });
+  });
+  bindRange("inViews","views",v=>Math.round(Number(v)));
+  bindRange("inRays","rays",v=>Math.round(Number(v)));
+  bindRange("inRange","range_deg",v=>Math.round(Number(v)));
+  bindRange("inKvp","kvp",v=>Math.round(Number(v)));
+  bindRange("inI0","log10_i0",v=>Number(v));
+  bindRange("inMotion","motion_mm",v=>Number(v));
+  bindRange("inCutoff","cutoff",v=>Number(v));
+  bindRange("inIter","iterations",v=>Math.round(Number(v)));
+  bindRange("inPrior","prior",v=>Number(v));
+  $("selMotion").addEventListener("change",e=>{
+    S.motion_type=Number(e.target.value);
+    if(S.motion_type!==0 && S.motion_mm===0) S.motion_mm=3;
+    if(S.motion_type===0) S.motion_mm=0;
+    syncControls(); scheduleSim();
+  });
+  $("selFilter").addEventListener("change",e=>{
+    S.filter=Number(e.target.value); syncControls(); scheduleSim();
+  });
+  $("selGrid").addEventListener("change",e=>{
+    S.grid=Number(e.target.value); syncControls(); scheduleSim();
+  });
+  $("chkMar").addEventListener("change",e=>{ S.mar=e.target.checked?1:0; scheduleSim(); });
+  $("chkBhc").addEventListener("change",e=>{ S.bhc=e.target.checked?1:0; scheduleSim(); });
+  $("btnSeed").addEventListener("click",()=>{
+    S.seed+=1; syncControls(); scheduleSim();
+  });
+  // v0.2 mode tabs with per-mode presets (grid/views sized for interactivity)
+  document.querySelectorAll("#segMode button").forEach(b=>{
+    b.addEventListener("click",()=>{
+      const m=Number(b.dataset.v);
+      if(CAMP.active) exitCampaign();
+      if(m===S.mode) return;
+      stopAcquire(false); S.views_used=0;
+      S.mode=m;
+      if(m===2){ S.grid=80; S.views=120; S.rays=144; }
+      if(m===3){ S.grid=128; S.views=180; S.rays=256; }
+      if(m===4){ S.grid=128; S.log10_i0=4.7; }
+      if(m===1){ S.grid=128; S.views=180; S.rays=256; }
+      if(m===5){ S.phantom=5; S.grid=128; S.views=180; S.rays=256; S.de_view=0; }
+      if(m===6){ S.grid=128; S.views=360; S.rays=256;
+                 S.heart_rate=70; S.gate_phase=0.75; S.gate_width=0.15; }
+      if(m===7){ S.phantom=4; S.grid=96; S.views=144; S.rays=160;
+                 S.tcm_strength=0.4; S.tcm_longitudinal=0.5;
+                 S.organ_sparing=0.5; S.tcm_slice=6; }
+      if(m===9){ S.phantom=2; S.geometry=0; S.grid=128; S.views=180;
+                 S.rays=256; S.emphysema=0; S.grating_visibility=0.3; }
+      if(m===10){ S.phantom=2; S.grid=64; S.views=240; S.rays=128;
+                  S.cone_deg=10; S.slice_z=0.05;
+                  S.resp_amp_mm=10; S.resp_bins=6; S.resp_phase=0.25; }
+      if(m===0){ S.grid=128; }
+      syncControls(); scheduleSim();
+    });
+  });
+  bindSeg("segDeView","de_view");
+  bindSeg("segHInterp","helical_interp");
+  bindSeg("segPerfView","perf_view");
+  bindRange("inKvpLow","kvp_low",v=>Math.round(Number(v)));
+  bindRange("inKvpHigh","kvp_high",v=>Math.round(Number(v)));
+  bindRange("inVmi","vmi_kev",v=>Math.round(Number(v)));
+  bindRange("inCone","cone_deg",v=>Math.round(Number(v)));
+  bindRange("inSliceZ","slice_z",v=>Number(v));
+  bindRange("inSliceZH","slice_z",v=>Number(v));
+  bindRange("inScatter","scatter_frac",v=>Number(v));
+  bindRange("inBowtie","bowtie",v=>Number(v));
+  bindRange("inPitch","pitch",v=>Number(v));
+  bindRange("inSliceMm","slice_mm",v=>Math.round(Number(v)));
+  bindRange("inPerfTime","perf_time",v=>Math.round(Number(v)));
+  bindSeg("segPcdBins","pcd_bins"); bindSeg("segPcdView","de_view");
+  bindRange("inChargeSharing","charge_sharing",v=>Number(v));
+  bindRange("inPileup","pileup",v=>Number(v));
+  bindRange("inHeartRate","heart_rate",v=>Math.round(Number(v)));
+  bindRange("inGatePhase","gate_phase",v=>Number(v)/100);
+  bindRange("inGateWidth","gate_width",v=>Number(v)/100);
+  bindSeg("segRespBins","resp_bins");
+  bindRange("inRespAmp","resp_amp_mm",v=>Number(v));
+  bindRange("inRespPhase","resp_phase",v=>Number(v)/100);
+  bindRange("inSliceZ4D","slice_z",v=>Number(v));
+  bindRange("inEmphysema","emphysema",v=>Number(v));
+  bindRange("inVisibility","grating_visibility",v=>Number(v));
+  bindRange("inTcm","tcm_strength",v=>Number(v));
+  bindRange("inTcmLong","tcm_longitudinal",v=>Number(v));
+  bindRange("inTcmSlice","tcm_slice",v=>Math.round(Number(v)));
+  bindRange("inOrganSparing","organ_sparing",v=>Number(v));
+  $("chkMocomp").addEventListener("change",e=>{
+    S.mocomp=e.target.checked?1:0; scheduleSim();
+  });
+  $("chkScorr").addEventListener("change",e=>{
+    S.scatter_corr=e.target.checked?1:0; scheduleSim();
+  });
+  // perfusion bolus playback: step frame time, recomputing each frame
+  let perfTimer=null;
+  $("btnPerfPlay").addEventListener("click",()=>{
+    if(perfTimer){ clearInterval(perfTimer); perfTimer=null;
+      $("btnPerfPlay").textContent="▶ Play bolus"; return; }
+    S.perf_view=3; S.perf_time=0; syncControls(); scheduleSim();
+    $("btnPerfPlay").textContent="■ Stop";
+    perfTimer=setInterval(()=>{
+      S.perf_time+=1;
+      if(S.perf_time>40){ clearInterval(perfTimer); perfTimer=null;
+        $("btnPerfPlay").textContent="▶ Play bolus"; }
+      syncControls(); scheduleSim();
+    },450);
+  });
+  // window / level: display only, re-render from the last result, no new sim
+  const wl=()=>{
+    winW=Number($("wlWidth").value); winL=Number($("wlLevel").value);
+    $("wlWidthVal").textContent=winW+" HU";
+    $("wlLevelVal").textContent=winL+" HU";
+    if(last){
+      drawHU($("cvPhantom"),last.phantomImg,last.N,winW,winL);
+      drawHU($("cvRecon"),last.reconImg,last.N,winW,winL);
+      drawGantry(last);
+    }
+  };
+  $("wlWidth").addEventListener("input",wl);
+  $("wlLevel").addEventListener("input",wl);
+  document.querySelectorAll("#wlPresets button").forEach(b=>{
+    b.addEventListener("click",()=>{
+      $("wlWidth").value=b.dataset.w; $("wlLevel").value=b.dataset.l; wl();
+    });
+  });
+  // hover readout on the reconstruction
+  $("cvRecon").addEventListener("mousemove",e=>{
+    if(!last) return;
+    const r=e.target.getBoundingClientRect(), N=last.N;
+    const col=clamp(Math.floor((e.clientX-r.left)/r.width*N),0,N-1);
+    const row=clamp(Math.floor((e.clientY-r.top)/r.height*N),0,N-1);
+    const hu=last.reconImg[row*N+col], truth=last.phantomImg[row*N+col];
+    const xn=(2*(col+0.5)/N-1), yn=(1-2*(row+0.5)/N);
+    const unit = S.mode===4 ? [" mL/100g/min"," mL/100g"," s"," HU"][S.perf_view]
+      : ((S.mode===1 && S.de_view===1) ||
+         (S.mode===5 && S.de_view>=1)) ? " mg/mL" : " HU";
+    $("hoverReadout").textContent="recon pixel ("+col+", "+row+") · x "+fmt(xn,2)+
+      ", y "+fmt(yn,2)+" · "+fmt(hu,1)+unit+" (truth "+fmt(truth,1)+")";
+  });
+  $("cvRecon").addEventListener("mouseleave",()=>{
+    $("hoverReadout").textContent="recon pixel: —";
+  });
+}
+
+/* ================= gantry acquisition animation ================= */
+function stopAcquire(reset){
+  if(acquireTimer){ clearInterval(acquireTimer); acquireTimer=null; }
+  acquiring=false;
+  $("btnAcquire").disabled=false;
+  $("btnStop").disabled=true;
+  if(reset){
+    S.views_used=0;
+    scheduleSim();
+  }
+}
+function startAcquire(){
+  if(CAMP.active){
+    $("campaignSummary").textContent=
+      "gantry animation is disabled during the campaign — exit the campaign to use it.";
+    return;
+  }
+  stopAcquire(false);
+  acquiring=true;
+  $("btnAcquire").disabled=true;
+  $("btnStop").disabled=false;
+  const total=S.views;
+  const step=Math.max(1,Math.ceil(total/40));   // ~40 frames ≈ 4 s at 100 ms
+  let used=0;
+  const tick=()=>{
+    used=Math.min(total,used+step);
+    S.views_used = used>=total ? 0 : used;      // final frame = all views
+    runSim();
+    if(used>=total){
+      stopAcquire(false);
+      S.views_used=0;
+      if(last) drawGantry(last);
+    }
+  };
+  tick();
+  acquireTimer=setInterval(tick,100);
+}
+
+/* ================= snapshot compare ================= */
+function updateSnapshotInfo(){
+  if(!snapshot || !last) return;
+  const dR=last.rmse-snapshot.rmse, dD=last.dose-snapshot.dose, dS=last.score-snapshot.score;
+  const sgn=v=>(v>0?"+":"")+fmt(v,Math.abs(v)<10?2:1);
+  $("snapInfo").textContent=
+    snapshot.label+"\nRMSE "+fmt(snapshot.rmse,1)+" HU · dose "+fmt(snapshot.dose,2)+
+    " mGy · score "+fmt(snapshot.score,0)+
+    "\nΔ vs now: RMSE "+sgn(dR)+" HU · dose "+sgn(dD)+" mGy · score "+sgn(dS);
+}
+function bindSnapshot(){
+  $("btnSnapshot").addEventListener("click",()=>{
+    if(!last) return;
+    snapshot={recon:last.reconImg.slice(),N:last.N,rmse:last.rmse,dose:last.dose,
+      score:last.score,
+      label:(PHANTOM_NAME[Math.round(last.phantom)]||"")+" · "+
+        (Math.round(last.method)===1?"SART":Math.round(last.method)===2?"TV":Math.round(last.method)===3?"MBIR":Math.round(last.method)===4?"Learned PnP":"FBP "+FILTER_NAME[Math.round(last.filter)])+
+        " · I₀=10^"+fmt(last.log10i0,1)};
+    drawHU($("cvSnap"),snapshot.recon,snapshot.N,winW,winL);
+    $("snapshotBox").style.display="flex";
+    updateSnapshotInfo();
+  });
+  $("btnClearSnap").addEventListener("click",()=>{
+    snapshot=null;
+    $("snapshotBox").style.display="none";
+  });
+}
+
+/* ================= protocol campaign =================
+   Progression state only: case numbers, patient-factor forcing,
+   metric/gate/grade/points all come from the Rust core
+   (flat slots 55..63). Briefs/hints below are display text. */
+const CAMP_CASES = [
+  {name:"Low-dose lung screening", metric:"lung noise HU",
+   brief:"Thorax screening: keep lung-ROI noise at/below the gate and nodule CNR ≥ 15, "+
+     "on a screening dose. Hint: grain, not sharpness — Hann / lower cutoff, and far less flux than default.",
+   preset:{mode:0,phantom:2,views:180,log10_i0:5.3,filter:2,cutoff:1,kvp:120}},
+  {name:"Stroke perfusion", metric:"CBF ratio isch/normal",
+   brief:"60-frame perfusion: CBF ratio at/below the gate so the ischemic territory reads clearly. "+
+     "Hint: frame noise washes the deficit out; dose is 15× a single rotation, so flux is the whole game.",
+   preset:{mode:4,phantom:1,views:180,log10_i0:4.7,perf_view:0,perf_time:20}},
+  {name:"Calcium score at 95 bpm", metric:"Agatston error %",
+   brief:"Agatston error at/below the gate, plaque peak ≥ 1100 HU, RMSE ≤ 60 HU. Charged dose = "+
+     "full dose × gate width (prospective). You start gated on systole with a wide window. "+
+     "Hint: diastole (~75%) is quiet; narrower gate = less dose, fewer views.",
+   preset:{mode:6,phantom:2,views:360,log10_i0:5.3,heart_rate:95,gate_phase:0.35,gate_width:0.5}},
+  {name:"Metal hip", metric:"streak index HU",
+   brief:"Streak index at/below the gate with soft-tissue CNR ≥ 1.4. Hint: MAR stops the "+
+     "photon-starved metal rays poisoning the image; BHC and higher kVp help.",
+   preset:{mode:0,phantom:4,views:180,log10_i0:5.3,filter:2,cutoff:1,kvp:120,mar:0,bhc:0}},
+  {name:"Restless child", metric:"RMSE HU",
+   brief:"Breathing at 4 mm, forced. RMSE at/below the gate and lesion CNR ≥ 2. "+
+     "Hint: the sinogram centre of mass betrays the motion — motion compensation.",
+   preset:{mode:0,phantom:1,views:180,log10_i0:5.3,filter:2,cutoff:1,motion_mm:4,motion_type:3,mocomp:0}},
+  {name:"Iodine quantification", metric:"iodine-map CNR",
+   brief:"Iodine-map CNR at/above the gate and tumour iodine within 30% of the 3 mg/mL truth. "+
+     "You start with a timid 100/120 kVp pair. Hint: spectral separation + smoothing fight decomposition noise.",
+   preset:{mode:1,phantom:1,views:180,log10_i0:5.3,filter:2,cutoff:1,kvp_low:100,kvp_high:120,vmi_kev:70,de_view:1}},
+  {name:"K-edge separation", metric:"worst insert error %",
+   brief:"Worst iodine/gadolinium insert error at/below the gate (truth 18 mg/mL each), "+
+     "Gd cross-talk ≤ 3 mg/mL, iodine-map CNR ≥ 3. You start with 2 bins — three materials, "+
+     "two measurements. Hint: more bins; first threshold sits at the Gd K-edge.",
+   preset:{mode:5,phantom:5,views:180,log10_i0:5.3,pcd_bins:2,de_view:0}},
+  {name:"Dose-capped TCM pelvis", metric:"noise with TCM HU",
+   brief:"Noise at/below the gate, anterior organ proxy ≤ 0.30, matched-noise dose saving ≥ 10%. "+
+     "You start with timid modulation. Hint: spend photons on thick angles, spare the front; "+
+     "smoothing helps noise but watch the saving.",
+   preset:{mode:7,phantom:4,views:180,log10_i0:5.3,filter:2,cutoff:1,tcm_strength:0.1,organ_sparing:0,tcm_longitudinal:0}}
+];
+const CAMP = {active:false, caseId:-1, results:{}, live:null, pendingCommit:false};
+const CAMP_GRADE = ["FAIL","PASS","EXCELLENT"];
+function campTotals(){
+  let dose=0, points=0, passed=0, excellent=0, done=0;
+  for(const k in CAMP.results){
+    const r=CAMP.results[k];
+    dose+=r.dose; points+=r.points; done++;
+    if(r.q>=1) passed++;
+    if(r.grade===2) excellent++;
+  }
+  return {dose,points,passed,excellent,done};
+}
+function renderCampaign(){
+  document.querySelectorAll("#campButtons button").forEach(b=>{
+    const id=Number(b.dataset.case), r=CAMP.results[id];
+    b.classList.toggle("on", CAMP.active && CAMP.caseId===id);
+    b.textContent=(id+1)+" · "+CAMP_CASES[id].name.replace(/^(Low-dose |Dose-capped )/,"")+
+      (r ? " — "+(r.grade===2?"★":r.q>=1?"✓":"✗")+" "+fmt(r.dose,1)+" mGy" : "");
+  });
+  $("btnCampScan").disabled=!CAMP.active;
+  $("btnCampExit").disabled=!CAMP.active;
+  const t=campTotals();
+  const totalBudget = CAMP.live ? CAMP.live.totalBudget : null;
+  let line="shift: "+t.done+"/8 cases committed · "+t.passed+" passed · "+
+    t.excellent+" excellent · dose "+fmt(t.dose,1)+
+    (totalBudget?" / "+fmt(totalBudget,0):"")+" mGy · "+fmt(t.points,0)+" pts";
+  if(CAMP.active && CAMP.live && CAMP.live.caseId===CAMP.caseId){
+    const L=CAMP.live, c=CAMP_CASES[CAMP.caseId];
+    line+="\nlive preview case "+(CAMP.caseId+1)+": "+c.metric+" "+fmt(L.metric,3)+
+      " (gate "+fmt(L.gate,3)+") · q "+fmt(L.q,2)+" · "+CAMP_GRADE[L.grade]+
+      " · dose "+fmt(L.dose,1)+" / share "+fmt(L.budget,1)+" mGy · "+fmt(L.points,0)+" pts";
+  } else if(CAMP.active){
+    line+="\nlive preview: computing…";
+  }
+  $("campaignStatus").textContent=line;
+  if(t.done===8 && totalBudget){
+    const won = t.passed===8 && t.dose<=totalBudget;
+    $("campaignSummary").innerHTML = won
+      ? '<span class="pass">★ SHIFT WON</span> — all 8 cases passed at '+fmt(t.dose,1)+
+        " / "+fmt(totalBudget,0)+" mGy, "+fmt(t.points,0)+" pts, "+t.excellent+
+        " excellent. Re-scan any case to improve it, or restart the shift."
+      : '<span class="fail">✗ shift not won</span> — '+t.passed+"/8 passed, dose "+
+        fmt(t.dose,1)+" / "+fmt(totalBudget,0)+" mGy, "+fmt(t.points,0)+" pts. "+
+        (t.dose>totalBudget ? "Budget busted: trim flux where q has headroom."
+                            : "Quality gates failed: spend the remaining budget where q < 1.")+
+        " Re-scan a case to replace its result.";
+  } else if(CAMP.active){
+    $("campaignSummary").textContent=
+      "tune the protocol with the controls above, then Scan to commit. "+
+      "Re-scanning a committed case replaces its result.";
+  }
+}
+function selectCampaignCase(id){
+  stopAcquire(false); S.views_used=0;
+  activeChallenge="";
+  document.querySelectorAll("#chButtons button").forEach(x=>x.classList.remove("on"));
+  $("challengeVerdict").textContent="";
+  CAMP.active=true; CAMP.caseId=id; CAMP.live=null; CAMP.pendingCommit=false;
+  // generic starting protocol, then the case preset; the core
+  // forces patient factors regardless of what is set here.
+  Object.assign(S,{geometry:1,method:0,rays:256,grid:128,filter:2,cutoff:1,
+    iterations:15,prior:0.15,kvp:120,mono:0,motion_mm:0,motion_type:0,
+    range_deg:360,mar:0,bhc:0,mocomp:0,scatter_frac:0,scatter_corr:0,bowtie:0,
+    charge_sharing:0,pileup:0,tcm_strength:0,organ_sparing:0,tcm_longitudinal:0,campaign_case:id},
+    CAMP_CASES[id].preset);
+  $("campaignBrief").innerHTML="<b>Case "+(id+1)+" — "+CAMP_CASES[id].name+".</b> "+
+    CAMP_CASES[id].brief;
+  syncControls(); renderCampaign(); scheduleSim();
+}
+function exitCampaign(){
+  CAMP.active=false; CAMP.caseId=-1; CAMP.live=null; CAMP.pendingCommit=false;
+  S.campaign_case=-1;
+  $("campaignBrief").textContent=
+    "Campaign paused — free scanning. Committed results are kept; pick a case to resume the shift.";
+  renderCampaign();
+}
+function updateCampaign(o){
+  if(o.campCase===undefined || o.campCase<0) return;
+  CAMP.live={caseId:Math.round(o.campCase), grade:Math.round(o.campGrade),
+    metric:o.campMetric, gate:o.campGate, q:o.campQ, budget:o.campBudget,
+    totalBudget:o.campTotalBudget, points:o.campPoints, metric2:o.campMetric2,
+    dose:o.dose};
+  if(CAMP.pendingCommit && CAMP.active && CAMP.live.caseId===CAMP.caseId && !simPending){
+    CAMP.pendingCommit=false;
+    CAMP.results[CAMP.caseId]=Object.assign({},CAMP.live);
+    // advance to the next uncommitted case, if any
+    const next=CAMP_CASES.findIndex((_,i)=>!CAMP.results[i]);
+    if(next>=0 && next!==CAMP.caseId){ selectCampaignCase(next); return; }
+  }
+  renderCampaign();
+}
+function bindCampaign(){
+  document.querySelectorAll("#campButtons button").forEach(b=>{
+    b.addEventListener("click",()=>selectCampaignCase(Number(b.dataset.case)));
+  });
+  $("btnCampScan").addEventListener("click",()=>{
+    if(!CAMP.active) return;
+    CAMP.pendingCommit=true;
+    $("campaignSummary").textContent="scanning — committing the current protocol…";
+    runSim(); // fresh core run so the committed result matches the controls
+  });
+  $("btnCampRestart").addEventListener("click",()=>{
+    CAMP.results={}; CAMP.live=null;
+    $("campaignSummary").textContent="";
+    selectCampaignCase(0);
+  });
+  $("btnCampExit").addEventListener("click",()=>{ exitCampaign(); scheduleSim(); });
+  renderCampaign();
+}
+
+/* ================= challenge buttons ================= */
+function bindChallenges(){
+  document.querySelectorAll("#chButtons button").forEach(b=>{
+    b.addEventListener("click",()=>{
+      document.querySelectorAll("#chButtons button").forEach(x=>x.classList.remove("on"));
+      const id=b.dataset.ch;
+      if(!id || !CHALLENGES[id]){
+        activeChallenge="";
+        $("challengeGoal").textContent=
+          "Pick a scenario. It sets up the scanner; you find settings that meet the goal.";
+        $("challengeVerdict").textContent="";
+        return;
+      }
+      b.classList.add("on");
+      if(CAMP.active) exitCampaign();
+      activeChallenge=id;
+      stopAcquire(false);
+      S.views_used=0;
+      CHALLENGES[id].apply();
+      $("challengeGoal").innerHTML="<b>"+CHALLENGES[id].title+".</b> "+CHALLENGES[id].goal;
+      syncControls();
+      scheduleSim();
+    });
+  });
+}
+
+/* ================= init ================= */
+
+/* ================= DICOM export / import ================= */
+let dicomImported = null; // {hu,rows,cols,wc,ww,spacing}
+function drawImportedDicom(){
+  if(!dicomImported) return;
+  const d=dicomImported;
+  drawMap($("cvRecon"),d.hu,d.cols,d.rows,
+    d.wc-d.ww/2,d.wc+d.ww/2,null);
+  setCap("capRecon","Imported DICOM slice",
+    d.rows+"×"+d.cols+" · window C "+fmt(d.wc,0)+" W "+fmt(d.ww,0)+
+    " · spacing "+fmt(d.spacing,2)+" mm — change any control to return to the simulator");
+  $("reconInfo").textContent="DICOM import (HU)";
+}
+function bindDicom(){
+  $("btnDicomExport").addEventListener("click",async()=>{
+    try{
+      let bytes=null;
+      if(wasm && wasm.ct_dicom_export){
+        const len=wasm.ct_dicom_export(winL,winW);
+        if(!len) throw new Error("run a simulation first");
+        bytes=new Uint8Array(wasm.memory.buffer,wasm.ct_bytes_ptr(),len).slice();
+      }else{
+        const p=Object.assign({},S);
+        const q=new URLSearchParams({phantom:p.phantom,geometry:p.geometry,
+          method:p.method,views:p.views,rays:p.rays,grid:p.grid,
+          filter:p.filter,cutoff:p.cutoff,iter:p.iterations,prior:p.prior,
+          i0:p.log10_i0,kvp:p.kvp,mono:p.mono,motion:p.motion_mm,
+          mtype:p.motion_type,range:p.range_deg,mar:p.mar,bhc:p.bhc,
+          seed:p.seed,used:p.views_used,mode:p.mode,kvplow:p.kvp_low,
+          kvphigh:p.kvp_high,vmi:p.vmi_kev,deview:p.de_view,
+          cone:p.cone_deg,slicez:p.slice_z,scatter:p.scatter_frac,
+          scorr:p.scatter_corr,bowtie:p.bowtie,pitch:p.pitch,
+          hinterp:p.helical_interp,slicemm:p.slice_mm,
+          perfview:p.perf_view,perftime:p.perf_time,monokev:p.mono_kev,
+          pcdbins:p.pcd_bins,chargesharing:p.charge_sharing,
+          pileup:p.pileup,heartrate:p.heart_rate,gatephase:p.gate_phase,
+          gatewidth:p.gate_width,tcm:p.tcm_strength,
+          organsparing:p.organ_sparing,mocomp:p.mocomp,
+          campaign:(p.campaign_case===undefined?-1:p.campaign_case),
+    emphysema:(p.emphysema===undefined?0:p.emphysema),
+    visibility:(p.grating_visibility===undefined?0.3:p.grating_visibility),
+    respamp:(p.resp_amp_mm===undefined?10:p.resp_amp_mm),
+    respbins:(p.resp_bins===undefined?6:p.resp_bins),
+    respphase:(p.resp_phase===undefined?0.25:p.resp_phase),
+    tcmlong:(p.tcm_longitudinal===undefined?0:p.tcm_longitudinal),
+    tcmslice:(p.tcm_slice===undefined?6:p.tcm_slice)});
+        const r=await fetch("/api/dicom?"+q.toString());
+        if(!r.ok) throw new Error("desktop core HTTP "+r.status);
+        bytes=new Uint8Array(await r.arrayBuffer());
+      }
+      const blob=new Blob([bytes],{type:"application/dicom"});
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(blob); a.download="ct-recon.dcm";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      $("dicomInfo").textContent="exported ct-recon.dcm ("+
+        bytes.length+" bytes) — try opening it in your DICOM viewer";
+    }catch(e){
+      $("dicomInfo").textContent="export failed: "+e.message;
+    }
+  });
+  $("fileDicom").addEventListener("change",async e=>{
+    const f=e.target.files && e.target.files[0];
+    if(!f) return;
+    try{
+      const buf=new Uint8Array(await f.arrayBuffer());
+      let flat=null;
+      if(wasm && wasm.ct_dicom_import){
+        if(buf.length>1048576)
+          throw new Error("file > 1 MiB (lab subset limit)");
+        new Uint8Array(wasm.memory.buffer,wasm.ct_bytes_ptr(),
+          buf.length).set(buf);
+        const ptr=wasm.ct_dicom_import(buf.length);
+        flat=new Float64Array(wasm.memory.buffer,ptr,wasm.ct_len()).slice();
+      }else{
+        const r=await fetch("/api/dicom-import",
+          {method:"POST",body:buf});
+        const j=await r.json();
+        if(j.error) throw new Error(j.error);
+        flat=Float64Array.from(j.flat);
+      }
+      if(!flat || flat[36]===-1)
+        throw new Error("not an Explicit-VR-LE DICOM this lab can read");
+      const cols=Math.round(flat[5]), rows=Math.round(flat[43]);
+      dicomImported={hu:flat.slice(64,64+rows*cols),rows,cols,
+        wc:flat[44]||40,ww:flat[45]||400,spacing:flat[46]||0};
+      drawImportedDicom();
+      let mn=1e9,mx=-1e9,sum=0;
+      dicomImported.hu.forEach(v=>{mn=Math.min(mn,v);mx=Math.max(mx,v);sum+=v;});
+      $("dicomInfo").textContent=f.name+": "+rows+"×"+cols+
+        " HU min "+fmt(mn,0)+" mean "+fmt(sum/Math.max(rows*cols,1),1)+
+        " max "+fmt(mx,0);
+    }catch(err){
+      $("dicomInfo").textContent="import failed: "+err.message;
+    }
+    e.target.value="";
+  });
+}
+
+(async function init(){
+  bindControls(); bindDicom();
+  bindSnapshot();
+  bindChallenges();
+  bindCampaign();
+  $("btnAcquire").addEventListener("click",startAcquire);
+  $("btnStop").addEventListener("click",()=>stopAcquire(true));
+  syncControls();
+  const ok=await initWasm();
+  $("badge").textContent = ok ? "WASM core · Rust in your browser"
+                              : "desktop core · /api/sim";
+  drawGantry(null);
+  runSim();
+})();
+</script>
+</body>
+</html>

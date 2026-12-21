@@ -1,0 +1,26 @@
+[package]
+name = "ct"
+version = "0.4.0"
+edition = "2021"
+description = "CT / tomography lab: Radon transform, fan-beam, FBP/SART/TV, dual-energy, cone-beam FDK, helical, perfusion. One Rust core for desktop and browser (WASM)."
+license = "MIT"
+
+[lib]
+name = "ct"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "ct"
+path = "src/main.rs"
+
+[[bin]]
+name = "ct-gui"
+path = "src/bin/ct-gui.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
