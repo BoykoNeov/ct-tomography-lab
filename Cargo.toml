@@ -1,6 +1,6 @@
 [package]
 name = "ct"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 description = "CT / tomography lab: Radon transform, fan-beam, FBP/SART/TV, dual-energy, cone-beam FDK, helical, perfusion. One Rust core for desktop and browser (WASM)."
 license = "MIT"

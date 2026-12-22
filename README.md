@@ -1,4 +1,4 @@
-# CT Tomography Lab v0.4.1
+# CT Tomography Lab v0.4.2
 
 Interactive computed-tomography simulator: Radon transform → sinogram →
 filtered back-projection / fan-beam / iterative reconstruction, with the
@@ -15,6 +15,12 @@ every surface, so desktop and browser can never drift apart.
 - **Build from source:** `cargo build --release` (CLI + GUI),
   `./build-wasm.sh` (browser), `build-windows.bat` on Windows.
   Zero external crates; after installing Rust once, builds are offline.
+
+New here? Press **▶ Guided tour** (section 1): twelve steps drive the
+scanner through the aha moments — 1/r blur, dose/noise, sparse-view
+rescue, cupping, metal, motion, dual-energy, K-edge, perfusion,
+phase contrast — with before/after toggles and measured numbers.
+Exiting restores your previous settings.
 
 ## What you can do
 

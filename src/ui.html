@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CT Tomography Lab v0.4 — campaign, phase/dark-field, learned PnP, 4D cone-beam, TCM</title>
+<title>CT Tomography Lab v0.4.2 — campaign, phase/dark-field, learned PnP, 4D cone-beam, TCM</title>
 <style>
   :root{
     --bg:#0a0e14; --bg2:#0e1420; --panel:#121a29; --panel2:#162034;
@@ -169,6 +169,20 @@
     .badge{margin-left:0}
     input[type=range]{width:120px}
   }
+  /* ---------- guided tour (v0.4.2) ---------- */
+  #tourCard{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:60;
+    width:min(580px,calc(100vw - 24px));box-sizing:border-box;display:none;
+    background:var(--panel);border:1px solid var(--accent);border-radius:12px;
+    padding:14px 16px;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+  #tourCard.on{display:block}
+  #tourCard h3{margin:0 0 6px;font-size:15.5px}
+  #tourCard p{margin:0 0 8px;color:var(--muted);font-size:13.5px;line-height:1.45}
+  #tourCard p b{color:var(--text)}
+  #tourCard .trow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  #tourProg{flex:1 1 90px;height:6px;background:#141f33;border-radius:3px;overflow:hidden}
+  #tourProgFill{height:100%;background:var(--accent);width:0%}
+  #tourStep{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  .tourHi{outline:2px solid var(--accent)!important;outline-offset:3px;border-radius:8px}
 </style>
 </head>
 <body>
@@ -194,7 +208,7 @@
       priors do to structures they never saw (try the metal hip).
       <b>4D cone-beam</b> adds respiratory gating: a breathing lung tumour,
       phase-binned FDK, and the ITV margin radiotherapy actually treats.
-      <b>v0.4.1</b> regroups the interface into numbered sections and adds hover/hold help on every control. <b>v0.4</b> is the campaign + phase/dark-field + learned PnP + 4D
+      <b>v0.4.2</b> adds a guided tour (button in section 1) that drives the scanner through the twelve aha moments. <b>v0.4.1</b> regroups the interface into numbered sections and adds hover/hold help on every control. <b>v0.4</b> is the campaign + phase/dark-field + learned PnP + 4D
       cone-beam + longitudinal tube-current modulation with organ-dose
       proxies.</p>
   </div>
@@ -220,6 +234,7 @@
       </div>
     </div>
     <span class="val" id="modeNote" style="color:var(--muted);font-size:12.5px"></span>
+    <button class="primary" id="btnTour" style="margin-left:auto">▶ Guided tour</button>
   </div>
 </section>
 
@@ -1030,9 +1045,20 @@
   </div>
 </section>
 
-<footer>Rust core v0.4.1 · one codebase for browser (WASM) and Windows desktop · phantom images are the
+<footer>Rust core v0.4.2 · one codebase for browser (WASM) and Windows desktop · phantom images are the
   validation anchor: every metric above is measured against known ground truth, not eyeballed.
   <span id="anchorCount">102</span> validation anchors (<code>ct validate</code>).</footer>
+</div>
+<div id="tourCard" role="dialog" aria-label="Guided tour">
+  <h3 id="tourTitle"></h3>
+  <p id="tourBody"></p>
+  <div class="trow">
+    <button id="tourBack">← Back</button>
+    <button id="tourAlt" style="display:none"></button>
+    <button class="primary" id="tourNext">Next →</button>
+    <button id="tourSkip">✕ Exit tour</button>
+  </div>
+  <div class="trow"><span id="tourStep"></span><div id="tourProg"><div id="tourProgFill"></div></div></div>
 </div>
 <div id="tip" role="tooltip"></div>
 
@@ -2961,6 +2987,7 @@ const HELP = {
  cvSino:["Sinogram","Radon transform p(θ,s) = −ln(I/I₀): one row per view angle. Metal and motion leave readable traces here."],
  cvRecon:["Reconstruction","The image the scanner produces. Hover to read pixel HU."],
  cvDiff:["Difference","Reconstruction − phantom on a diverging scale. Structure here is artifact, not anatomy."],
+ btnTour:["Guided tour","Twelve steps through the aha moments — the tour drives the scanner itself; exiting restores your previous settings."],
  badge:["Compute core","WASM = the Rust core running in your browser; desktop = the same core behind /api/sim. Identical numbers either way."]
 };
 const SEG_HELP = {
@@ -3052,12 +3079,137 @@ function bindHelp(){
   return n;
 }
 
+
+/* ================= guided tour (v0.4.2) =================
+   Each step resets S to the documented defaults, applies its
+   preset, and lets the core recompute. Steps with `alt` get a
+   before/after toggle button. Numbers quoted were measured
+   through the WASM core at exactly these presets (seed 1).
+   Exiting (Skip/Esc/finish) restores the pre-tour state. */
+const TOUR_BASE = Object.assign({}, S);
+const TOUR = [
+ {t:"Welcome — one slice, honestly scored", target:".metrics", preset:{},
+  b:"This is a head phantom (skull, brain, a subtle lesion) scanned at the default protocol: 180 fan-beam views, Shepp–Logan FBP. The cards in section 4 score it against the known truth: <b>RMSE ≈ 54 HU, lesion CNR ≈ 3.9</b> (≳3 is detectable), <b>dose ≈ 20 mGy</b>. Every step of this tour changes the scanner and re-measures. Hover or hold any control for help."},
+ {t:"Plain back-projection smears — the ramp filter un-smears", target:"#cvRecon",
+  preset:{filter:0}, alt:{label:"Apply Ram–Lak filter", preset:{filter:1}},
+  b:"With <b>filter = none</b>, each projection is smeared back along its ray: every point becomes a 1/r halo and the image is a fog — <b>RMSE ≈ 726 HU</b>, lesion invisible. Toggle the <b>Ram–Lak ramp filter</b>: it exactly inverts the 1/r blur in frequency space. <b>RMSE ≈ 51 HU</b>. The price is noise — the ramp amplifies high frequencies, grain included."},
+ {t:"Dose vs noise — and the filter trade", target:"#cvRecon",
+  preset:{log10_i0:4.3,filter:1}, alt:{label:"Switch to Hann filter", preset:{log10_i0:4.3,filter:3}},
+  b:"Photon flux cut 10× (dose ≈ <b>2 mGy</b>): Poisson grain explodes, noise <b>≈ 66 HU</b>, lesion CNR <b>0.94</b> — undetectable. Noise only falls as <b>1/√dose</b>, so buying it back is expensive. Instead toggle the <b>Hann filter</b>: noise <b>≈ 19 HU</b>, CNR <b>3.4</b> — lesion back — paid for with edge width (3.1 → 5.5). Resolution for detectability: the oldest trade in CT."},
+ {t:"Sparse views streak — iterative rescue", target:"#cvRecon",
+  preset:{views:45}, alt:{label:"Reconstruct with TV", preset:{views:45,method:2,iterations:15,prior:0.4}},
+  b:"Only <b>45 views</b> (quarter dose): FBP leaves streaks along the measured directions, streak index <b>≈ 72 HU</b>, CNR 1.2. Toggle <b>TV compressed sensing</b> — it knows images are piecewise-smooth and fills the angular gaps: streak <b>≈ 45 HU</b>, RMSE 93 → 71, CNR 2.9. SART, MBIR and the learned denoiser in the method row are variations on this rescue."},
+ {t:"Beam hardening cups — BHC flattens", target:"#cvDiff",
+  preset:{phantom:3}, alt:{label:"Turn BHC on", preset:{phantom:3,bhc:1}},
+  b:"Calibration disk with bone inserts. The spectrum hardens as it crosses the patient, so the centre reads too low: <b>cupping ≈ −29 HU</b> (see the difference image). Toggle <b>model-based BHC</b> — segment the bone, re-solve every ray under the true spectrum: cupping <b>≈ −20 HU</b>, RMSE 47 → 35. The residual is why real scanners calibrate per-patient-size."},
+ {t:"Metal hip — photon starvation and MAR", target:"#cvRecon",
+  preset:{phantom:4}, alt:{label:"Turn MAR on", preset:{phantom:4,mar:1}},
+  b:"A metal prosthesis absorbs nearly every photon through it; the log transform turns that starvation into streaks across the slice: streak index <b>≈ 116 HU</b>, lesion CNR 0.37. Toggle <b>NMAR</b> — interpolate the sinogram across the metal trace from a segmented prior, then reinsert the metal: streak <b>≈ 72 HU</b>, noise 51 → 22 HU. Better, never perfect: the data behind metal simply was not measured."},
+ {t:"The patient breathes — motion compensation", target:"#cvRecon",
+  preset:{motion_mm:4,motion_type:3}, alt:{label:"Compensate motion", preset:{motion_mm:4,motion_type:3,mocomp:1}},
+  b:"<b>4 mm breathing</b> during the rotation: RMSE <b>≈ 180 HU</b> — worse than quarter dose. Toggle <b>motion compensation</b>: per-view shifts are estimated from the sinogram centre-of-mass, no ground truth used (it estimates ≈ 3.1 mm). RMSE <b>≈ 93 HU</b>. A sudden jump can still fool the estimator — try it after the tour."},
+ {t:"Dual-energy — iodine becomes a number", target:"#extraStage",
+  preset:{mode:1,de_view:1}, alt:{label:"Show VMI 70 keV", preset:{mode:1,de_view:0}},
+  b:"Two spectra (80/140 kVp, split dose) decompose into water + iodine: the lesion reads <b>≈ 2.4 mg/mL iodine</b> against 0.45 background — quantification, not just brightness. The cost is decomposition noise, amplified <b>≈ 2.5×</b>. Toggle the <b>virtual monoenergetic image</b> at 70 keV (lesion ≈ 111 HU); slide VMI down to 40 keV afterwards and watch iodine contrast and noise rise together."},
+ {t:"Photon-counting — the K-edge separates twins", target:"#extraStage",
+  preset:{mode:5,phantom:5,de_view:1}, alt:{label:"Show gadolinium map", preset:{mode:5,phantom:5,de_view:2}},
+  b:"Matched iodine and gadolinium inserts, 18 mg/mL each — indistinguishable to a normal detector. Energy bins straddling gadolinium's <b>50.2 keV K-edge</b> separate them: iodine map recovers <b>≈ 16.1 mg/mL</b>, toggle the gadolinium map for <b>≈ 18.1 mg/mL</b>. Optimal bin weighting also beats an energy-integrating detector, CNR <b>35.9 vs 23.6</b> at matched dose."},
+ {t:"Perfusion — a stroke territory declares itself", target:"#extraStage",
+  preset:{mode:4,log10_i0:4.7,perf_view:0}, alt:{label:"Show MTT map", preset:{mode:4,log10_i0:4.7,perf_view:2}},
+  b:"Dynamic bolus tracking deconvolved into flow maps. The ischemic wedge: <b>CBF ≈ 16 vs 25 mL/100g/min</b> in normal tissue (ratio 0.61 at this frame dose). Toggle <b>MTT</b>: transit time stretches <b>10.5 → 15.2 s</b> where flow is compromised — the penumbra signature. Lower the frame dose later and watch the ratio wash out: diagnosis itself is dose-dependent."},
+ {t:"Phase contrast — invisible in absorption, obvious in phase", target:"#extraStage",
+  preset:{mode:9,phantom:2,geometry:0}, alt:{label:"Destroy alveoli (emphysema)", preset:{mode:9,phantom:2,geometry:0,emphysema:0.8}},
+  b:"Grating interferometry adds two channels to the same acquisition. A cartilage nodule is <b>CNR 0.34 in absorption</b> (invisible) but <b>3.5 in the electron-density phase channel</b>. The dark-field channel reads lung microstructure: ε ≈ 0.085. Toggle <b>emphysema</b>: dark-field collapses to <b>0.031</b> while lung HU stays ≈ −700 — microstructure destroyed, density unchanged."},
+ {t:"Now play it — campaign & challenges", target:"#campButtons", preset:{},
+  b:"That is the scanner. Section 5 turns it into a game: an <b>8-case protocol campaign</b> under one cumulative dose budget (both max-dose and min-dose strategies lose — verified), plus standalone challenges. Source and live app: <a href=\"https://github.com/BoykoNeov/ct-tomography-lab\" target=\"_blank\" rel=\"noopener\">github.com/BoykoNeov/ct-tomography-lab</a> · <a href=\"https://boykoneov.github.io/ct-tomography-lab/\" target=\"_blank\" rel=\"noopener\">boykoneov.github.io/ct-tomography-lab</a>. Exiting restores the settings you had before the tour."}
+];
+let tourIdx=-1, tourAltOn=false, tourSaved=null, tourBusyTimer=null;
+function tourApply(preset){
+  if(CAMP.active) exitCampaign();
+  activeChallenge="";
+  document.querySelectorAll("#chButtons button").forEach(x=>x.classList.remove("on"));
+  $("challengeVerdict").textContent="";
+  stopAcquire(false);
+  Object.assign(S, TOUR_BASE, preset||{}, {campaign_case:-1, views_used:0});
+  syncControls(); scheduleSim();
+}
+function tourHighlight(sel){
+  document.querySelectorAll(".tourHi").forEach(e=>e.classList.remove("tourHi"));
+  if(!sel) return;
+  const el=document.querySelector(sel);
+  if(el){ el.classList.add("tourHi");
+    el.scrollIntoView({block:"center",behavior:"smooth"}); }
+}
+function tourBusySync(){
+  const busy=simRunning||simPending;
+  $("tourNext").disabled=busy; $("tourBack").disabled=busy||tourIdx<=0;
+  $("tourAlt").disabled=busy;
+}
+function tourShow(i){
+  tourIdx=i; tourAltOn=false;
+  const st=TOUR[i];
+  $("tourTitle").textContent=st.t;
+  $("tourBody").innerHTML=st.b;
+  $("tourStep").textContent="step "+(i+1)+" / "+TOUR.length;
+  $("tourProgFill").style.width=((i+1)/TOUR.length*100)+"%";
+  $("tourNext").textContent=i===TOUR.length-1?"Finish ✓":"Next →";
+  const alt=$("tourAlt");
+  if(st.alt){ alt.style.display=""; alt.textContent="⇄ "+st.alt.label; }
+  else alt.style.display="none";
+  tourApply(st.preset);
+  tourHighlight(st.target);
+  tourBusySync();
+}
+function tourStart(){
+  tourSaved={S:Object.assign({},S), winW, winL};
+  $("tourCard").classList.add("on");
+  if(tourBusyTimer) clearInterval(tourBusyTimer);
+  tourBusyTimer=setInterval(tourBusySync,150);
+  tourShow(0);
+}
+function tourEnd(){
+  $("tourCard").classList.remove("on");
+  tourHighlight(null);
+  if(tourBusyTimer){ clearInterval(tourBusyTimer); tourBusyTimer=null; }
+  tourIdx=-1;
+  if(tourSaved){
+    Object.assign(S,tourSaved.S); winW=tourSaved.winW; winL=tourSaved.winL;
+    tourSaved=null; syncControls(); scheduleSim();
+  }
+}
+function bindTour(){
+  $("btnTour").addEventListener("click",tourStart);
+  $("tourNext").addEventListener("click",()=>{
+    if(tourIdx<TOUR.length-1) tourShow(tourIdx+1); else tourEnd();
+  });
+  $("tourBack").addEventListener("click",()=>{
+    if(tourIdx>0) tourShow(tourIdx-1);
+  });
+  $("tourSkip").addEventListener("click",tourEnd);
+  $("tourAlt").addEventListener("click",()=>{
+    const st=TOUR[tourIdx]; if(!st||!st.alt) return;
+    tourAltOn=!tourAltOn;
+    $("tourAlt").textContent="⇄ "+(tourAltOn?"Back to before":st.alt.label);
+    tourApply(tourAltOn?st.alt.preset:st.preset);
+    tourBusySync();
+  });
+  addEventListener("keydown",e=>{
+    if(tourIdx<0) return;
+    if(e.key==="Escape") tourEnd();
+    else if(e.key==="ArrowRight" && !simRunning && !simPending)
+      $("tourNext").click();
+    else if(e.key==="ArrowLeft" && !simRunning && !simPending)
+      $("tourBack").click();
+  });
+}
+
 (async function init(){
   bindHelp();
   bindControls(); bindDicom();
   bindSnapshot();
   bindChallenges();
   bindCampaign();
+  bindTour();
   $("btnAcquire").addEventListener("click",startAcquire);
   $("btnStop").addEventListener("click",()=>stopAcquire(true));
   syncControls();

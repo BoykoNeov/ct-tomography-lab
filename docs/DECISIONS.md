@@ -283,3 +283,20 @@
   all six phantoms and all eight campaign starting presets run
   through the WASM core — see checkpoint for numbers; no broken
   default found, so no preset/core default was changed.
+
+- **D40. v0.4.2 guided tour (UI-only).** Twelve steps drive the
+  real simulator state (reset to documented defaults + step
+  preset per step) through the aha moments: 1/r blur → ramp
+  filter, dose/noise + Hann trade, sparse-view TV rescue,
+  cupping → BHC, metal → NMAR, breathing → motion compensation,
+  dual-energy iodine, photon-counting K-edge, perfusion stroke,
+  phase-contrast cartilage, campaign invitation. Steps with a
+  before/after pair get a toggle button. Every number quoted in
+  tour text was measured through the WASM core at exactly that
+  preset (seed 1) — e.g. plain BP RMSE 726 → Ram–Lak 51 HU,
+  low-dose CNR 0.94 → Hann 3.42, motion RMSE 180 → 93 HU.
+  Overlay card + highlighted target scrolled into view, progress
+  bar, Next/Back/Skip, arrow keys/Esc, Next disabled while the
+  core is busy. Exiting (finish, Skip or Esc) restores the
+  pre-tour state snapshot (S + window); campaign/challenge are
+  exited on tour start. No physics/core change.
