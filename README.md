@@ -1,4 +1,4 @@
-# CT Tomography Lab v0.4.2
+# CT Tomography Lab v0.5.0
 
 Interactive computed-tomography simulator: Radon transform → sinogram →
 filtered back-projection / fan-beam / iterative reconstruction, with the
@@ -10,17 +10,22 @@ every surface, so desktop and browser can never drift apart.
 - **Windows (offline):** double-click `ct-gui.exe` — it serves the lab on
   127.0.0.1 and opens your browser. Close the console window to stop.
   `ct.exe` is the command-line version (`ct.exe list`, `ct.exe validate`).
-- **Browser (single file):** open `web/index.html` — the Rust core is
+- **Browser (single file):** open `index.html` — the Rust core is
   embedded as WASM, no server, no network.
 - **Build from source:** `cargo build --release` (CLI + GUI),
   `./build-wasm.sh` (browser), `build-windows.bat` on Windows.
   Zero external crates; after installing Rust once, builds are offline.
 
-New here? Press **▶ Guided tour** (section 1): twelve steps drive the
+New here? Press **Guided tour** (top right): twelve steps drive the
 scanner through the aha moments — 1/r blur, dose/noise, sparse-view
 rescue, cupping, metal, motion, dual-energy, K-edge, perfusion,
 phase contrast — with before/after toggles and measured numbers.
 Exiting restores your previous settings.
+
+Reading the page: point at any image for its value; pointing at the
+reconstruction draws that point's curve in the sinogram, and pointing at
+the sinogram draws the ray. Drag on the reconstruction to change the
+contrast. **Take snapshot** keeps a scan to compare the next one with.
 
 ## What you can do
 
@@ -63,7 +68,7 @@ Exiting restores your previous settings.
   **tube-current modulation** (scout-derived angular mA curve plus
   a longitudinal head-to-pelvis stack: fixed vs angular-only vs
   full TCM at matched dose, per-slice noise uniformity, and
-  lens/thyroid/breast organ-dose proxies), and **phase-contrast /**
+  lens/thyroid/breast organ-dose proxies), and **phase-contrast /
   dark-field** grating interferometry (absorption + electron-density
   + dark-field ε channels from one acquisition; cartilage nodule
   invisible in absorption at CNR 0.33, clear in phase at 4.4;
@@ -120,7 +125,7 @@ ct dicom --out recon.dcm --phantom head
 ct dicom-info recon.dcm
 ct sweep dose --phantom head --method sart
 ct campaign        # protocol campaign, reference policy (also mindose|maxdose)
-ct validate        # 102 validation anchors
+ct validate        # 110 validation anchors
 ```
 
 ## Docs
@@ -131,11 +136,11 @@ ct validate        # 102 validation anchors
 
 ## Verification
 
-`ct validate` (102 anchors) checks the ray tracer against the
+`ct validate` (110 anchors) checks the ray tracer against the
 closed-form ellipse Radon transform (<1e-9), HU calibration, fan vs
 parallel FBP, Parker short-scan, noise ∝ 1/√dose, cupping + BHC,
 metal streaks + MAR, SART vs FBP at low dose, dual-energy iodine
-recovery (16.6 vs 18 mg/mL insert) and noise amplification vs error
+recovery (16.4 vs 18 mg/mL insert) and noise amplification vs error
 propagation, FDK centre-plane exactness vs off-plane HU drop, TV
 beating SART-blur at 45 views with sharper edges, scatter shading and
 kernel correction, bowtie dose factor, helical SSP broadening /

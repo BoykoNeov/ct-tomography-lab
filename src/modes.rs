@@ -1024,8 +1024,11 @@ fn helical(inp: &Input) -> Output {
                 });
             }
         }
-        let src = (crate::FAN_D * beta.cos(), crate::FAN_D * beta.sin());
-        let d0 = (-beta.cos(), -beta.sin());
+        // The synthesised rotation starts at beta = 0 and fan FBP takes
+        // its first view at -pi, so the source sits at beta - pi.
+        // Without the offset the slice comes out turned by 180 deg.
+        let d0 = (beta.cos(), beta.sin()); // central ray direction
+        let src = (-crate::FAN_D * d0.0, -crate::FAN_D * d0.1);
         for ray in 0..inp.rays {
             let g = -gamma_max + (ray as f64 + 0.5) * dg;
             let (cg, sg) = (g.cos(), g.sin());

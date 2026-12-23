@@ -300,3 +300,34 @@
   core is busy. Exiting (finish, Skip or Esc) restores the
   pre-tour state snapshot (S + window); campaign/challenge are
   exited on tour start. No physics/core change.
+
+- **D41. v0.5.0 physics corrections.** An audit against closed-form
+  cases found and fixed: a water error of up to +31 HU in fan-beam FBP
+  (hence no more "+25 HU fan bias", which D30 worked around); wrong
+  short-scan weights; a 180LI partner taken from the wrong side of the
+  slice; helical slices turned by 180° against the truth image; BHC
+  applied on the wrong scale; MBIR rim pixels running away to 15,000 HU;
+  PCD weighted images scaled by the iodine gain, so air was not −1000 HU;
+  the perfusion result missing its sinogram block, which shifted every
+  later array in the interface; dose ignoring detector count and pitch.
+  RMSE of the default head scan rises (54 → 68 HU): parallel and fan
+  now agree, and the old fan bias had hidden part of the beam hardening.
+- **D42. TV and MBIR anchors are absolute limits.** They were ratios to
+  FBP. FBP improved, so the ratios failed although TV and MBIR had not
+  become worse. Limits: TV < 80 HU, MBIR < 50 HU, noiseless full view.
+- **D43. Denoiser retrained on the corrected FBP** with the unchanged
+  `ct train` defaults. Over 8 protocols × 4 seeds RMSE is lower in seven
+  and higher on the metal pelvis (119 → 126 HU), which is outside its
+  training data.
+- **D44. TCM saving from expected noise.** See MODEL.md, mode 7. The
+  stroke challenge gate moved from 0.55 to 0.60, because at seed 1 the
+  only way to pass 0.55 was lowering kVp, which cut the dose without
+  affecting the image. Ignored settings no longer change the dose.
+- **D45. Interface rebuilt.** Large reconstruction with settings beside
+  it; perceptual colour maps for quantities, diverging maps for signed
+  data; charts show values on hover; pointing at a pixel draws its curve
+  in the sinogram; snapshots compare two scans; the WASM core runs in a
+  worker. Controls a mode ignores are greyed. This replaces the page
+  layout of D39.
+- **Left as they are:** nine spectrum bins, and perfusion frame noise
+  from a simplified formula. Both are approximations, not errors.

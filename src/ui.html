@@ -991,7 +991,7 @@
   </div>
 </details>
 
-<footer>Version 0.5.0. The same Rust core runs in the browser and on the desktop. Every figure is measured against the known phantom; <code>ct validate</code> runs 109 checks.</footer>
+<footer>Version 0.5.0. The same Rust core runs in the browser and on the desktop. Every figure is measured against the known phantom; <code>ct validate</code> runs 110 checks.</footer>
 </div>
 <div id="tourCard" role="dialog" aria-label="Guided tour">
   <h3 id="tourTitle"></h3>
@@ -2192,6 +2192,7 @@ function runSim(){
       const p=Object.assign({},S);
       try{
         const o=decode(await core.sim(p)); o.p=p; o.ms=performance.now()-simStart;
+        if(p.mode===3) o.range=720; if(p.mode===6) o.range=360*5/0.35;   // helical: 2 turns; cardiac: 5 s at 0.35 s a turn
         last=o; renderAll(o);
       }catch(err){
         if(err===CANCELLED) continue;

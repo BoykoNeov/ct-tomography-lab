@@ -2222,6 +2222,11 @@ pub fn validate() -> Vec<Anchor> {
     });
     out.push(anchor("helical centre-slice RMSE, pitch 1 (HU)",
                     hel_centre.rmse_hu, "< 85", hel_centre.rmse_hu < 85.0));
+    // The 350 HU sphere at (-0.35, 0.35) must be where the truth has
+    // it: the slice used to be turned by 180 degrees.
+    let (sphere, _) = roi_stats(&hel_centre.recon_img, 96, -0.35, 0.35, 0.045);
+    out.push(anchor("helical sphere HU at its true position (truth 350)",
+                    sphere, "350 +/- 20%", (sphere - 350.0).abs() < 70.0));
 
     // 21. Perfusion: deconvolution recovery + noise sensitivity.
     let perf_clean = sim_with(|i| { i.mode = 4; i.log10_i0 = 8.0; });
