@@ -21,7 +21,8 @@ fn flat_layout_size() {
     let out = simulate(&inp);
     let flat = flatten(&out);
     let n = inp.grid;
-    let expect = 64 + 2 * n * n + inp.views * inp.rays + 2 * n + 9 + 9 + 64 + 50;
+    let expect = 64 + 2 * n * n + inp.views * inp.rays + 2 * n + 9 + 9 + 64 + 50
+        + 6; // measurement ROIs
     assert_eq!(flat.len(), expect);
     assert_eq!(flat[5] as usize, n);
 }

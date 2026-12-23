@@ -1419,6 +1419,7 @@ fn perfusion(inp: &Input) -> Output {
                                cbf_map.iter().map(|v| 1.0 + v / 1000.0).collect(),
                                Vec::new(), Vec::new(), 0.0, 0);
     // Override with perfusion semantics.
+    out.rois = [-0.35, -0.05, 0.10, 0.38, 0.25, 0.09];
     out.phantom_img = truth_cbf;
     out.recon_img = match inp.perf_view {
         1 => cbv_map.clone(),
@@ -1498,18 +1499,19 @@ fn pcd_edges(bins: usize) -> Vec<f64> {
     }
 }
 
-/// Least-squares pseudo-inverse (A^T A)^-1 A^T of the bin x material
-/// basis restricted to materials first..3; other rows are zero.
-fn pseudo_inverse(basis: &[[f64; 3]], first: usize) -> [Vec<f64>; 3] {
-    let nb = basis.len();
-    let dot = |i: usize, j: usize| basis.iter().map(|b| b[i] * b[j]).sum::<f64>();
+/// Pseudo-inverse (A^T A + eps)^-1 A^T of the bin x material basis A.
+/// eps is far below the smallest well-posed eigenvalue: it does not
+/// change a determined fit and selects the minimum-norm solution of an
+/// underdetermined one.
+fn pseudo_inverse(basis: &[[f64; 3]]) -> [Vec<f64>; 3] {
     let mut m = [[0.0; 3]; 3];
-    for (i, row) in m.iter_mut().enumerate() {
-        for (j, v) in row.iter_mut().enumerate() {
-            *v = if i.min(j) >= first { dot(i, j) }
-                 else if i == j { 1.0 } else { 0.0 };
+    for b in basis {
+        for i in 0..3 {
+            for j in 0..3 { m[i][j] += b[i] * b[j]; }
         }
     }
+    let eps = 1e-8 * (m[0][0] + m[1][1] + m[2][2]);
+    for (i, row) in m.iter_mut().enumerate() { row[i] += eps; }
     // Inverse of a symmetric 3x3 matrix by cofactors.
     let cof = |i: usize, j: usize| {
         let (a, b) = ((i + 1) % 3, (i + 2) % 3);
@@ -1517,9 +1519,8 @@ fn pseudo_inverse(basis: &[[f64; 3]], first: usize) -> [Vec<f64>; 3] {
         m[a][c] * m[b][d] - m[a][d] * m[b][c]
     };
     let det: f64 = (0..3).map(|j| m[0][j] * cof(0, j)).sum();
-    std::array::from_fn(|i| (0..nb).map(|b| {
-        if i < first { return 0.0; }
-        (first..3).map(|j| cof(j, i) / det * basis[b][j]).sum()
+    std::array::from_fn(|i| basis.iter().map(|b| {
+        (0..3).map(|j| cof(j, i) / det * b[j]).sum()
     }).collect())
 }
 
@@ -1655,28 +1656,18 @@ fn photon_counting(inp: &Input) -> Output {
         bin_mu.push(img);
     }
 
-    // --- three-material decomposition: least squares over the bins
-    // that received photons. Fewer than three such bins (2-bin
-    // detector, or a kVp below the upper thresholds) cannot separate
-    // three materials; then the water component is fixed to 1 inside
-    // tissue (contrast agent dissolved in water, the usual volume
-    // constraint) and only iodine and gadolinium are fitted.
-    let usable = bin_frac.iter().filter(|f| **f > 1e-6).count();
-    let first = if usable >= 3 { 0 } else { 1 }; // first fitted component
-    let pinv = pseudo_inverse(&basis, first);
+    // --- three-material decomposition: least squares over the bins.
+    // With fewer than three bins that receive photons (2-bin detector,
+    // or a kVp below the upper thresholds) the system is
+    // underdetermined and this returns the smallest solution that fits
+    // the data: finite and reproducible, but the materials are mixed.
+    let pinv = pseudo_inverse(&basis);
     let mut iodine = vec![0.0; n * n];   // mg/mL
     let mut gadolinium = vec![0.0; n * n]; // mg/mL
     for k in 0..n * n {
-        // Outside tissue-like voxels the constraint does not hold.
-        if first == 1 && !(0.8..2.0).contains(&bin_mu[0][k]) { continue; }
-        let mut comp = [0.0; 3];
-        for (m, c) in comp.iter_mut().enumerate() {
-            *c = (0..nb).map(|b| {
-                pinv[m][b] * (bin_mu[b][k] - first as f64 * basis[b][0])
-            }).sum();
-        }
-        iodine[k] = MGML_PER_I * comp[1];
-        gadolinium[k] = MGML_PER_I * comp[2];
+        let comp = |m: usize| (0..nb).map(|b| pinv[m][b] * bin_mu[b][k]).sum::<f64>();
+        iodine[k] = MGML_PER_I * comp(1);
+        gadolinium[k] = MGML_PER_I * comp(2);
     }
 
     // --- CNR-optimal bin weighting vs energy-integrating detector.

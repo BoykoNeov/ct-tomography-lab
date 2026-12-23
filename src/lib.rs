@@ -1425,6 +1425,9 @@ pub struct Output {
     pub aux: [f64; 8],       // mode-specific metrics (docs/MODEL.md)
     pub nz: usize,           // cone-beam slice count
     pub nt: usize,           // perfusion frame count
+    /// Measurement circles of the CNR/noise metrics in image units:
+    /// lesion x, y, r then background x, y, r (for UI overlays).
+    pub rois: [f64; 6],
     /// Campaign scoring, attached when input.campaign_case >= 0.
     pub campaign: Option<campaign::CampaignResult>,
 }
@@ -1713,6 +1716,8 @@ pub fn build_output_rois(inp: &Input,
         extra1: Vec::new(), extra2: Vec::new(), extra3: Vec::new(),
         extra_w: [0; 3], curve2: Vec::new(), aux: [0.0; 8],
         nz: 0, nt: 0, campaign: None,
+        rois: [lesion.0, lesion.1, lesion.2,
+               background.0, background.1, background.2],
     }
 }
 
@@ -1799,6 +1804,8 @@ pub fn flatten(out: &Output) -> Vec<f64> {
     v.extend_from_slice(&out.extra2);
     v.extend_from_slice(&out.extra3);
     v.extend_from_slice(&out.curve2);
+    // v0.5 appended section
+    v.extend_from_slice(&out.rois);
     v
 }
 
@@ -2765,8 +2772,10 @@ pub fn validate() -> Vec<Anchor> {
     out.push(anchor("FBP noise theory / measured, worst of 5 protocols",
                     worst, "1 +/- 0.2", (worst - 1.0).abs() < 0.2));
     let pcd2 = sim_with(|i| { i.mode = 5; i.phantom = 5; i.pcd_bins = 2; });
-    out.push(anchor("PCD 2-bin iodine insert, volume constraint (mg/mL)",
-                    pcd2.aux[0], "18 +/- 20%", (pcd2.aux[0] - 18.0).abs() < 3.6));
+    let miss = pcd2.aux[6].abs();
+    out.push(anchor("PCD 2 bins, Gd cross-talk at iodine insert (mg/mL)",
+                    miss, "3..36 (3 materials need 3 bins)",
+                    miss > 3.0 && miss < 36.0));
     let at_pitch = |p: f64| sim_with(|i| { i.mode = 3; i.views = 90; i.pitch = p; });
     let (slow, fast) = (at_pitch(0.5), at_pitch(1.0));
     let r = slow.dose_mgy / fast.dose_mgy;
