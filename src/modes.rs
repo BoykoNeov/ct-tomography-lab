@@ -4,20 +4,20 @@
 //! extra images / curve2 / aux metrics carry mode-specific data
 //! (documented in docs/MODEL.md).
 
-use crate::recon::{fbp, filter_row};
+use crate::recon::{fbp, Detector, RowFilter};
 use crate::{
     el_pd, interval, motion_at, view_geometry,
-    acquire, acquire_ellipses_ma, build_output, build_output_rois,
+    acquire, acquire_ellipses_ma, anterior_dose_weight, anterior_fraction, build_output, build_output_rois,
     material_ratio, mu_water, phantom, pipeline_mu,
     rasterize, rasterize_ellipses, ray_path, roi_stats, scout_centre_p, spectrum,
-    spectrum_model, tcm_curve, Ellipse, Input, Output, Phantom, Rng,
+    spectrum_model, tcm_curve, par_chunks_mut, water_calibration, Ellipse, Input, Output, Phantom, Rng,
     FAN_D, GD_K_EDGE_KEV, MAT_BONE, MAT_FAT, MAT_GADOLINIUM, MAT_IODINE,
     MAT_LUNG, MAT_METAL, MAT_SOFT, MU_REF, UNIT_CM,
 };
 use std::f64::consts::PI;
 
 pub fn simulate_mode(inp: &Input) -> Output {
-    match inp.mode {
+    let mut out = match inp.mode {
         1 => dual_energy(inp),
         2 => cone_beam(inp),
         3 => helical(inp),
@@ -33,7 +33,16 @@ pub fn simulate_mode(inp: &Input) -> Output {
             std_inp.mode = 0;
             crate::simulate(&std_inp)
         }
+    };
+    // The single-scan noise prediction does not describe images made
+    // from several weighted acquisitions, gated or z-interpolated
+    // views; report none rather than a wrong one.
+    let stack = inp.mode == 7 && inp.tcm_longitudinal > 0.0;
+    if stack || matches!(inp.mode, 1 | 3 | 4 | 5 | 6 | 10) {
+        out.noise_theory_hu = 0.0;
+        out.cnr_theory = 0.0;
     }
+    out
 }
 
 /// Spectrum mean energy (energy-fluence weighted), keV.
@@ -245,11 +254,26 @@ fn phantom3_mu_ell(ells: &[Ell3], x: f64, y: f64, z: f64) -> f64 {
     mu
 }
 
-/// Material path lengths along a 3D ray (painter's algorithm, as 2D).
-fn ray_path3(o: (f64, f64, f64), d: (f64, f64, f64)) -> [f64; 7] {
-    ray_path3_ell(PHANTOM3, o, d)
+/// True HU of one axial slice, 2x2 supersampled.
+fn truth_slice(ells: &[Ell3], n: usize, z: f64) -> Vec<f64> {
+    let h = 1.0 / n as f64; // sub-pixel size
+    let mut out = vec![0.0; n * n];
+    for (idx, v) in out.iter_mut().enumerate() {
+        let (i, j) = (idx % n, idx / n);
+        let mut mu = 0.0;
+        for sj in 0..2 {
+            let y = 1.0 - ((2 * j + sj) as f64 + 0.5) * h;
+            for si in 0..2 {
+                let x = -1.0 + ((2 * i + si) as f64 + 0.5) * h;
+                mu += phantom3_mu_ell(ells, x, y, z);
+            }
+        }
+        *v = 1000.0 * (mu / 4.0 - 1.0);
+    }
+    out
 }
 
+/// Material path lengths along a 3D ray (painter's algorithm, as 2D).
 fn ray_path3_ell(ells: &[Ell3], o: (f64, f64, f64),
                  d: (f64, f64, f64)) -> [f64; 7] {
     let mut hits = [(0.0f64, 0.0f64, 0usize); 24];
@@ -319,137 +343,39 @@ fn cone_beam(inp: &Input) -> Output {
     let nz = (n / 2).max(16);
     let views = inp.views.clamp(36, 360);
     let nu = inp.rays.clamp(64, 192);
-    let d_src = crate::FAN_D;
     let u_max = 1.05;
     let du = 2.0 * u_max / nu as f64;
-    let v_max = d_src * (inp.cone_deg * PI / 180.0).tan();
-    let nv = ((2.0 * v_max / du).ceil() as usize).clamp(8, 128);
-    let dv = du;
-    let i0 = inp.i0();
-    let mut rng = crate::Rng::new(inp.seed);
+    let (nv, v_max) = detector_rows(inp.cone_deg, du);
     let spec = spectrum_model(inp);
+    let g = ConeGeom { n, nz, nu, nv, u_max, v_max, du, dv: du };
 
     // --- acquire: proj[view][row v][col u]
+    let betas: Vec<f64> = (0..views)
+        .map(|v| 2.0 * PI * v as f64 / views as f64).collect();
     let mut proj = vec![0.0; views * nv * nu];
-    let mut p_max = 0.0f64;
-    let mut min_t = 1.0f64;
-    for view in 0..views {
-        let beta = 2.0 * PI * view as f64 / views as f64;
-        let (cb, sb) = (beta.cos(), beta.sin());
-        let src = (d_src * cb, d_src * sb, 0.0);
-        let e_u = (-sb, cb);
-        for row in 0..nv {
-            let v = -v_max + (row as f64 + 0.5) * dv;
-            for col in 0..nu {
-                let u = -u_max + (col as f64 + 0.5) * du;
-                let pnt = (u * e_u.0, u * e_u.1, v);
-                let dvec = (pnt.0 - src.0, pnt.1 - src.1, pnt.2 - src.2);
-                let dl = (dvec.0 * dvec.0 + dvec.1 * dvec.1
-                          + dvec.2 * dvec.2).sqrt();
-                let d = (dvec.0 / dl, dvec.1 / dl, dvec.2 / dl);
-                let path = ray_path3(src, d);
-                let t = spec.transmission(&path);
-                let counts = rng.poisson(i0 * t);
-                let p = (-((counts.max(0.5)) / i0).ln()).min(14.0);
-                proj[(view * nv + row) * nu + col] = p;
-                if p > p_max { p_max = p; }
-                if t < min_t { min_t = t; }
-            }
-        }
-    }
+    par_chunks_mut(&mut proj, nv * nu, |view, out| {
+        g.transmission(PHANTOM3, &spec, betas[view], out);
+    });
+    let (p_max, min_t) = detect(&mut proj, inp.i0(), &mut Rng::new(inp.seed));
 
-    // --- FDK: cosine weight, ramp-filter rows, weighted back-projection
-    let h = 2.0 / n as f64;
-    let cutoff_eff = inp.cutoff * (du / h).min(1.0);
-    let filt = if inp.filter == 0 { 2 } else { inp.filter };
+    // --- FDK
+    let filter = g.filter(inp);
+    let mut q = proj.clone();
+    par_chunks_mut(&mut q, nv * nu, |_, rows| g.weight_and_filter(&filter, rows));
+    let weights = vec![2.0 * PI / views as f64; views];
     let mut vol = vec![0.0; n * n * nz]; // mu_rel, [z][y][x]
-    let d_beta = 2.0 * PI / views as f64;
-    let z_of = |k: usize| -0.5 + (k as f64 + 0.5) / nz as f64;
-    for view in 0..views {
-        let beta = 2.0 * PI * view as f64 / views as f64;
-        let (cb, sb) = (beta.cos(), beta.sin());
-        // filter this view's rows
-        let mut q = vec![0.0; nv * nu];
-        for row in 0..nv {
-            let v = -v_max + (row as f64 + 0.5) * dv;
-            let weighted: Vec<f64> = (0..nu).map(|col| {
-                let u = -u_max + (col as f64 + 0.5) * du;
-                let w = d_src / (d_src * d_src + u * u + v * v).sqrt();
-                proj[(view * nv + row) * nu + col] * w
-            }).collect();
-            let f = filter_row(&weighted, du, filt, cutoff_eff);
-            q[row * nu..(row + 1) * nu].copy_from_slice(&f);
-        }
-        // back-project
-        for j in 0..n {
-            let y = 1.0 - (j as f64 + 0.5) * h;
-            for i in 0..n {
-                let x = -1.0 + (i as f64 + 0.5) * h;
-                let s = x * cb + y * sb;         // along source dir
-                let denom = d_src - s;
-                if denom <= 0.1 { continue; }
-                let u = d_src * (-x * sb + y * cb) / denom;
-                let pu = (u + u_max) / du - 0.5;
-                if pu < -1.0 || pu > nu as f64 { continue; }
-                let wgt = 0.5 * d_beta * (d_src / denom).powi(2);
-                for k in 0..nz {
-                    let v = d_src * z_of(k) / denom;
-                    let pv = (v + v_max) / dv - 0.5;
-                    if pv < -1.0 || pv > nv as f64 { continue; }
-                    // bilinear interp in q
-                    let iu = pu.floor();
-                    let iv = pv.floor();
-                    let fu = pu - iu;
-                    let fv = pv - iv;
-                    let mut acc = 0.0;
-                    for (dj, wj) in [(0i32, 1.0 - fv), (1, fv)] {
-                        let r = iv as i32 + dj;
-                        if r < 0 || r >= nv as i32 { continue; }
-                        for (di, wi) in [(0i32, 1.0 - fu), (1, fu)] {
-                            let c = iu as i32 + di;
-                            if c < 0 || c >= nu as i32 { continue; }
-                            acc += wj * wi * q[r as usize * nu + c as usize];
-                        }
-                    }
-                    vol[(k * n + j) * n + i] += wgt * acc;
-                }
-            }
-        }
-    }
+    fdk(&q, &betas, &weights, &g, g.full(), &mut vol);
+    let z_of = |k: usize| g.z(k);
+    let h = 2.0 / n as f64;
     let scale = 1.0 / (UNIT_CM * MU_REF);
-    // Water calibration for polychromatic data, as in 2D.
-    let calib = if inp.mono {
-        mu_water(inp.mono_kev) / MU_REF
-    } else {
-        let (energies, weights) = spectrum(inp.kvp);
-        let l_ref = 12.0;
-        let mut t = 0.0;
-        for b in 0..9 {
-            if weights[b] > 0.0 {
-                t += weights[b] * (-mu_water(energies[b]) * l_ref).exp();
-            }
-        }
-        (-t.ln()) / (MU_REF * l_ref)
-    };
+    let calib = water_calibration(inp);
     for v in vol.iter_mut() { *v *= scale / calib; }
 
     // --- truth volume + per-slice RMSE
-    let mut truth_vol = vec![0.0; n * n * nz]; // HU, 2x2 supersampled
-    for k in 0..nz {
-        for j in 0..n {
-            for i in 0..n {
-                let mut mu = 0.0;
-                for sj in 0..2 {
-                    let y = 1.0 - (j as f64 + (sj as f64 + 0.5) / 2.0) * h;
-                    for si in 0..2 {
-                        let x = -1.0 + (i as f64 + (si as f64 + 0.5) / 2.0) * h;
-                        mu += phantom3_mu(x, y, z_of(k));
-                    }
-                }
-                truth_vol[(k * n + j) * n + i] = 1000.0 * (mu / 4.0 - 1.0);
-            }
-        }
-    }
+    let mut truth_vol = vec![0.0; n * n * nz]; // HU
+    par_chunks_mut(&mut truth_vol, n * n, |k, slice| {
+        slice.copy_from_slice(&truth_slice(PHANTOM3, n, z_of(k)));
+    });
     let slice_rmse = |k: usize| -> f64 {
         let mut sq = 0.0;
         let mut cnt = 0usize;
@@ -578,60 +504,140 @@ fn thorax4d_ellipsoids(amp_mm: f64, phase: f64) -> Vec<Ell3> {
     ]
 }
 
+/// Circular cone-beam geometry: source on radius FAN_D, flat virtual
+/// detector through the isocentre, volume [-1, 1]^2 x [-0.5, 0.5].
 struct ConeGeom {
     n: usize, nz: usize, nu: usize, nv: usize,
     u_max: f64, v_max: f64, du: f64, dv: f64,
 }
 
-/// One FDK back-projection pass (same weights as cone_beam):
-/// accumulate filtered projection q at angle beta into vol, with
-/// angular step d_beta. roi = (i0,i1,j0,j1,k0,k1) restricts the
-/// voxel ranges (used for non-selected phase bins, where only the
-/// tumour ROI is needed for centroid/ITV metrics).
-#[allow(clippy::too_many_arguments)]
-fn fdk_accum(q: &[f64], beta: f64, d_beta: f64, vol: &mut [f64],
-             g: &ConeGeom, roi: Option<(usize, usize, usize, usize, usize, usize)>) {
-    let d_src = FAN_D;
-    let (cb, sb) = (beta.cos(), beta.sin());
-    let h = 2.0 / g.n as f64;
-    let (i0, i1, j0, j1, k0, k1) = roi.unwrap_or((0, g.n, 0, g.n, 0, g.nz));
-    for j in j0..j1 {
-        let y = 1.0 - (j as f64 + 0.5) * h;
-        for i in i0..i1 {
-            let x = -1.0 + (i as f64 + 0.5) * h;
-            let s = x * cb + y * sb;
-            let denom = d_src - s;
-            if denom <= 0.1 { continue; }
-            // Outside the body (max extent 0.88) leave mu = 0
-            // (air, -1000 HU): full-volume passes skip the corners.
-            if roi.is_none() && x * x + y * y > 0.95 * 0.95 { continue; }
-            let u = d_src * (-x * sb + y * cb) / denom;
-            let pu = (u + g.u_max) / g.du - 0.5;
-            if pu < -1.0 || pu > g.nu as f64 { continue; }
-            let wgt = 0.5 * d_beta * (d_src / denom).powi(2);
-            let iu = pu.floor();
-            let fu = pu - iu;
-            for k in k0..k1 {
-                let z = -0.5 + (k as f64 + 0.5) / g.nz as f64;
-                let v = d_src * z / denom;
-                let pv = (v + g.v_max) / g.dv - 0.5;
-                if pv < -1.0 || pv > g.nv as f64 { continue; }
-                let iv = pv.floor();
-                let fv = pv - iv;
-                let mut acc = 0.0;
-                for (dj, wj) in [(0i32, 1.0 - fv), (1, fv)] {
-                    let r = iv as i32 + dj;
-                    if r < 0 || r >= g.nv as i32 { continue; }
-                    for (di, wi) in [(0i32, 1.0 - fu), (1, fu)] {
-                        let c = iu as i32 + di;
-                        if c < 0 || c >= g.nu as i32 { continue; }
-                        acc += wj * wi * q[r as usize * g.nu + c as usize];
-                    }
-                }
-                vol[(k * g.n + j) * g.n + i] += wgt * acc;
+/// Voxel index box: i0, i1, j0, j1, k0, k1 (upper ends exclusive).
+type Roi = (usize, usize, usize, usize, usize, usize);
+
+/// Detector row count (square pixels of size du) and half-height for
+/// a cone half-angle. The half-height follows the rounded row count,
+/// so the panel is always centred on the source plane.
+fn detector_rows(cone_deg: f64, du: f64) -> (usize, f64) {
+    let v = FAN_D * (cone_deg * PI / 180.0).tan();
+    // The volume (|z| <= 0.5) projects to |v| <= 0.75; more is unused.
+    let nv = ((2.0 * v.min(0.75) / du).ceil() as usize).max(8);
+    (nv, 0.5 * nv as f64 * du)
+}
+
+impl ConeGeom {
+    fn u(&self, col: usize) -> f64 { -self.u_max + (col as f64 + 0.5) * self.du }
+    fn v(&self, row: usize) -> f64 { -self.v_max + (row as f64 + 0.5) * self.dv }
+    fn z(&self, k: usize) -> f64 { -0.5 + (k as f64 + 0.5) / self.nz as f64 }
+    fn full(&self) -> Roi { (0, self.n, 0, self.n, 0, self.nz) }
+
+    /// Exact (noise-free) transmission of every detector pixel.
+    fn transmission(&self, ells: &[Ell3], spec: &crate::SpectrumModel,
+                    beta: f64, out: &mut [f64]) {
+        let (cb, sb) = (beta.cos(), beta.sin());
+        let src = (FAN_D * cb, FAN_D * sb, 0.0);
+        for (row, line) in out.chunks_exact_mut(self.nu).enumerate() {
+            let v = self.v(row);
+            for (col, t) in line.iter_mut().enumerate() {
+                let u = self.u(col);
+                let d = (-u * sb - src.0, u * cb - src.1, v);
+                let len = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt();
+                let path = ray_path3_ell(ells, src,
+                                         (d.0 / len, d.1 / len, d.2 / len));
+                *t = spec.transmission(&path);
             }
         }
     }
+
+    fn filter(&self, inp: &Input) -> RowFilter {
+        let kind = if inp.filter == 0 { 2 } else { inp.filter };
+        let cutoff = inp.cutoff * (self.du * self.n as f64 / 2.0).min(1.0);
+        RowFilter::new(self.nu, self.du, kind, cutoff, Detector::Flat)
+    }
+
+    /// FDK pre-processing of one projection: cosine weight, then ramp
+    /// filter along detector rows.
+    fn weight_and_filter(&self, filter: &RowFilter, proj: &mut [f64]) {
+        for (row, line) in proj.chunks_exact_mut(self.nu).enumerate() {
+            let v = self.v(row);
+            for (col, p) in line.iter_mut().enumerate() {
+                let u = self.u(col);
+                *p *= FAN_D / (FAN_D * FAN_D + u * u + v * v).sqrt();
+            }
+        }
+        filter.apply(proj);
+    }
+}
+
+/// Photon counting noise + log transform: transmissions in, line
+/// integrals out. Returns (largest p, smallest true transmission).
+fn detect(proj: &mut [f64], i0: f64, rng: &mut Rng) -> (f64, f64) {
+    let (mut p_max, mut min_t) = (0.0f64, 1.0f64);
+    for v in proj.iter_mut() {
+        min_t = min_t.min(*v);
+        *v = (-(rng.poisson(i0 * *v).max(0.5) / i0).ln()).min(14.0);
+        p_max = p_max.max(*v);
+    }
+    (p_max, min_t)
+}
+
+/// Feldkamp back-projection of filtered projections q[view][v][u]
+/// at angles `betas` with angular weights `d_beta`, added to `vol`
+/// inside `roi`. Voxels outside the unit cylinder stay untouched
+/// (0 = air): they are not seen from every angle. Views with weight 0
+/// are skipped, which is how one phase bin is selected.
+///
+/// Loop order: slice, view, row, column. The magnification does not
+/// depend on z, so the detector row position is linear in z and the
+/// inner loop over columns runs along one or two detector rows.
+fn fdk(q: &[f64], betas: &[f64], d_beta: &[f64], g: &ConeGeom, roi: Roi,
+       vol: &mut [f64]) {
+    let (n, nu, nv) = (g.n, g.nu, g.nv);
+    let h = 2.0 / n as f64;
+    let (i0, i1, j0, j1, k0, k1) = roi;
+    // Zero border of one pixel around each projection: interpolation
+    // off the detector then fades to 0 without per-sample tests.
+    let (pu, pv) = (nu + 2, nv + 2);
+    let mut padded = vec![0.0f64; betas.len() * pu * pv];
+    for (view, p) in padded.chunks_exact_mut(pu * pv).enumerate() {
+        for row in 0..nv {
+            let src = (view * nv + row) * nu;
+            let dst = (row + 1) * pu + 1;
+            p[dst..dst + nu].copy_from_slice(&q[src..src + nu]);
+        }
+    }
+    let padded = &padded;
+    let (u_last, v_last) = (nu as f64 + 1.0, nv as f64 + 1.0);
+    par_chunks_mut(vol, n * n, |k, slice| {
+        if k < k0 || k >= k1 { return; }
+        let z = g.z(k);
+        for (view, (&beta, &w)) in betas.iter().zip(d_beta).enumerate() {
+            if w == 0.0 { continue; }
+            let p = &padded[view * pu * pv..(view + 1) * pu * pv];
+            let (cb, sb) = (beta.cos(), beta.sin());
+            for j in j0..j1 {
+                let y = 1.0 - (j as f64 + 0.5) * h;
+                let (a, b) = crate::recon::fov_span(n, y);
+                for i in a.max(i0)..b.min(i1) {
+                    let x = -1.0 + (i as f64 + 0.5) * h;
+                    // magnification onto the isocentre plane
+                    let m = FAN_D / (FAN_D - x * cb - y * sb);
+                    // padded detector coordinates (hence + 0.5)
+                    let fu = (m * (y * cb - x * sb) + g.u_max) / g.du + 0.5;
+                    let fv = (m * z + g.v_max) / g.dv + 0.5;
+                    if !(fu >= 0.0 && fu < u_last && fv >= 0.0 && fv < v_last) {
+                        continue;
+                    }
+                    let (iu, iv) = (fu as usize, fv as usize);
+                    let (du, dv) = (fu - iu as f64, fv - iv as f64);
+                    let at = iv * pu + iu;
+                    let (r0, r1) = (&p[at..at + 2], &p[at + pu..at + pu + 2]);
+                    let top = r0[0] + du * (r0[1] - r0[0]);
+                    let bot = r1[0] + du * (r1[1] - r1[0]);
+                    slice[j * n + i] += 0.5 * w * m * m * (top + dv * (bot - top));
+                }
+            }
+        }
+    });
 }
 
 /// 4D cone-beam + respiratory gating (mode 10). One slow rotation
@@ -659,14 +665,10 @@ fn four_d_cone(inp: &Input) -> Output {
     let amp = inp.resp_amp_mm;
     let sel = ((inp.resp_phase * bins as f64) as usize).min(bins - 1);
     let sel_phase = (sel as f64 + 0.5) / bins as f64;
-    let d_src = FAN_D;
     let u_max = 1.05;
     let du = 2.0 * u_max / nu as f64;
-    let v_max = d_src * (inp.cone_deg * PI / 180.0).tan();
-    let nv = ((2.0 * v_max / du).ceil() as usize).clamp(8, 128);
+    let (nv, v_max) = detector_rows(inp.cone_deg, du);
     let geom = ConeGeom { n, nz, nu, nv, u_max, v_max, du, dv: du };
-    let i0 = inp.i0();
-    let mut rng = Rng::new(inp.seed);
     let spec = spectrum_model(inp);
 
     // Phase + bin per view. Views inside one bin arrive in short
@@ -722,80 +724,39 @@ fn four_d_cone(inp: &Input) -> Output {
     let (rk0, rk1) = idx_range(-0.32, 0.32, nz, true);
     let roi = (ri0, ri1, rj0, rj1, rk0, rk1);
 
-    let cutoff_eff = inp.cutoff * (du / h).min(1.0);
-    let filt = if inp.filter == 0 { 2 } else { inp.filter };
-    let mut vol_ungated = vec![0.0; n * n * nz];
-    let mut vol_bins: Vec<Vec<f64>> =
-        (0..bins).map(|_| vec![0.0; n * n * nz]).collect();
-    let mut sino = vec![0.0; views * nu];
-    let mut p_max = 0.0f64;
-    let mut min_t = 1.0f64;
-    for view in 0..views {
-        let beta = 2.0 * PI * view as f64 / views as f64;
-        let (cb, sb) = (beta.cos(), beta.sin());
-        let src = (d_src * cb, d_src * sb, 0.0);
-        let e_u = (-sb, cb);
+    // Acquire (exact ray tracing, tumour moved per view), then filter
+    // every projection once and back-project it into the ungated
+    // volume and into its own phase bin.
+    let betas: Vec<f64> = (0..views)
+        .map(|v| 2.0 * PI * v as f64 / views as f64).collect();
+    let mut proj = vec![0.0; views * nv * nu];
+    par_chunks_mut(&mut proj, nv * nu, |view, out| {
         let phase = (RESP_CYCLES * view as f64 / views as f64).fract();
-        let ells = thorax4d_ellipsoids(amp, phase);
-        // Acquire this view (exact ray tracing, tumour moved).
-        let mut proj = vec![0.0; nv * nu];
-        for row in 0..nv {
-            let v = -v_max + (row as f64 + 0.5) * du;
-            for col in 0..nu {
-                let u = -u_max + (col as f64 + 0.5) * du;
-                let pnt = (u * e_u.0, u * e_u.1, v);
-                let dvec = (pnt.0 - src.0, pnt.1 - src.1, pnt.2 - src.2);
-                let dl = (dvec.0 * dvec.0 + dvec.1 * dvec.1
-                          + dvec.2 * dvec.2).sqrt();
-                let d = (dvec.0 / dl, dvec.1 / dl, dvec.2 / dl);
-                let path = ray_path3_ell(&ells, src, d);
-                let t = spec.transmission(&path);
-                let counts_ph = rng.poisson(i0 * t);
-                let p = (-((counts_ph.max(0.5)) / i0).ln()).min(14.0);
-                proj[row * nu + col] = p;
-                if p > p_max { p_max = p; }
-                if t < min_t { min_t = t; }
-            }
-        }
-        sino[view * nu..(view + 1) * nu]
-            .copy_from_slice(&proj[(nv / 2) * nu..(nv / 2 + 1) * nu]);
-        // Cosine-weight + ramp-filter rows once, back-project into
-        // the ungated volume and this view's phase bin.
-        let mut q = vec![0.0; nv * nu];
-        for row in 0..nv {
-            let v = -v_max + (row as f64 + 0.5) * du;
-            let weighted: Vec<f64> = (0..nu).map(|col| {
-                let u = -u_max + (col as f64 + 0.5) * du;
-                let w = d_src / (d_src * d_src + u * u + v * v).sqrt();
-                proj[row * nu + col] * w
-            }).collect();
-            let f = filter_row(&weighted, du, filt, cutoff_eff);
-            q[row * nu..(row + 1) * nu].copy_from_slice(&f);
-        }
-        fdk_accum(&q, beta, 2.0 * PI / views as f64,
-                  &mut vol_ungated, &geom, None);
-        let b = view_bin[view];
-        let d_beta_bin = view_weight[view];
-        if b == sel {
-            fdk_accum(&q, beta, d_beta_bin, &mut vol_bins[b], &geom, None);
-        } else {
-            fdk_accum(&q, beta, d_beta_bin, &mut vol_bins[b], &geom, Some(roi));
-        }
-    }
+        geom.transmission(&thorax4d_ellipsoids(amp, phase), &spec,
+                          betas[view], out);
+    });
+    let (p_max, min_t) = detect(&mut proj, inp.i0(), &mut Rng::new(inp.seed));
+    let sino: Vec<f64> = proj.chunks_exact(nv * nu)
+        .flat_map(|p| p[(nv / 2) * nu..(nv / 2 + 1) * nu].iter().copied())
+        .collect();
+    let filter = geom.filter(inp);
+    let mut q = proj;
+    par_chunks_mut(&mut q, nv * nu,
+                   |_, rows| geom.weight_and_filter(&filter, rows));
+    let mut vol_ungated = vec![0.0; n * n * nz];
+    fdk(&q, &betas, &vec![2.0 * PI / views as f64; views], &geom,
+        geom.full(), &mut vol_ungated);
+    let mut vol_bins: Vec<Vec<f64>> = (0..bins).map(|b| {
+        let weights: Vec<f64> = (0..views)
+            .map(|v| if view_bin[v] == b { view_weight[v] } else { 0.0 })
+            .collect();
+        let mut vol = vec![0.0; n * n * nz];
+        fdk(&q, &betas, &weights, &geom,
+            if b == sel { geom.full() } else { roi }, &mut vol);
+        vol
+    }).collect();
     // Scale to mu_rel + water calibration, as in cone mode.
-    let calib = if inp.mono {
-        mu_water(inp.mono_kev) / MU_REF
-    } else {
-        let (energies, weights) = spectrum(inp.kvp);
-        let l_ref = 12.0;
-        let mut t = 0.0;
-        for b in 0..9 {
-            if weights[b] > 0.0 {
-                t += weights[b] * (-mu_water(energies[b]) * l_ref).exp();
-            }
-        }
-        (-t.ln()) / (MU_REF * l_ref)
-    };
+    let calib = water_calibration(inp);
     let scale = 1.0 / (UNIT_CM * MU_REF) / calib;
     for v in vol_ungated.iter_mut() { *v *= scale; }
     for vol in vol_bins.iter_mut() {
@@ -884,20 +845,7 @@ fn four_d_cone(inp: &Input) -> Output {
     let k_sel = (((inp.slice_z + 0.5) * nz as f64) as usize).min(nz - 1);
     let z_slice = -0.5 + (k_sel as f64 + 0.5) / nz as f64;
     let ells_truth = thorax4d_ellipsoids(amp, sel_phase);
-    let mut truth_hu = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let mut mu = 0.0;
-            for sj in 0..2 {
-                let y = 1.0 - (j as f64 + (sj as f64 + 0.5) / 2.0) * h;
-                for si in 0..2 {
-                    let x = -1.0 + (i as f64 + (si as f64 + 0.5) / 2.0) * h;
-                    mu += phantom3_mu_ell(&ells_truth, x, y, z_slice);
-                }
-            }
-            truth_hu[j * n + i] = 1000.0 * (mu / 4.0 - 1.0);
-        }
-    }
+    let truth_hu = truth_slice(&ells_truth, n, z_slice);
     let slice_rmse = |vol: &[f64]| -> f64 {
         let mut sq = 0.0;
         let mut cnt = 0usize;
@@ -952,7 +900,7 @@ fn four_d_cone(inp: &Input) -> Output {
     out.extra2 = coronal(&vol_bins[sel]);
     // ITV/MIP coronal: max over phase bins inside the tumour ROI,
     // ungated background elsewhere (non-selected bins are only
-    // reconstructed in the ROI — see fdk_accum call).
+    // reconstructed in the ROI).
     let mut mip = out.extra1.clone();
     for k in rk0..rk1 {
         let row = nz - 1 - k;
@@ -1099,7 +1047,8 @@ fn helical(inp: &Input) -> Output {
     // --- z-interpolation synthesis + fan FBP.
     // 180LI: each ray is interpolated between its measurement at
     // angle beta and the conjugate ray (beta+pi+2gamma, -gamma),
-    // which was acquired half a rotation later at a different z.
+    // which was acquired about half a rotation away on the other side
+    // of z0 (+pi for views below z0, -pi for views above).
     // 360LI: interpolate between the same ray one rotation apart.
     // View-weighting instead would apodise the angular coverage and
     // streak like a limited-angle scan (measured during development).
@@ -1136,8 +1085,10 @@ fn helical(inp: &Input) -> Output {
                     if z1 < z0 { (beta + 2.0 * PI, gamma) }
                     else { (beta - 2.0 * PI, gamma) }
                 } else {
-                    // 180LI: conjugate ray.
-                    (beta + PI + 2.0 * gamma, -gamma)
+                    // 180LI: conjugate ray, half a rotation later or
+                    // earlier, whichever lies across z0.
+                    if z1 < z0 { (beta + PI + 2.0 * gamma, -gamma) }
+                    else { (beta - PI + 2.0 * gamma, -gamma) }
                 };
                 let z2 = z_of_beta(beta2);
                 let wgt = if (z2 - z1).abs() > 1e-12 {
@@ -1162,41 +1113,15 @@ fn helical(inp: &Input) -> Output {
         inp_f.views_used = 0;
         let mut img = crate::recon::fbp(&inp_f, &sino_syn);
         // Water calibration, as in 2D.
-        let calib = if inp.mono {
-            mu_water(inp.mono_kev) / MU_REF
-        } else {
-            let (energies, ws) = spectrum(inp.kvp);
-            let l_ref = 12.0;
-            let mut t = 0.0;
-            for b in 0..9 {
-                if ws[b] > 0.0 {
-                    t += ws[b] * (-mu_water(energies[b]) * l_ref).exp();
-                }
-            }
-            (-t.ln()) / (MU_REF * l_ref)
-        };
+        let calib = water_calibration(inp);
         for val in img.iter_mut() { *val /= calib; }
         img
     };
     let mu_main = recon_interp(inp.helical_interp);
     let mu_other = recon_interp(1 - inp.helical_interp);
 
-    // Truth slice at z0 (2x2 supersampled).
-    let h = 2.0 / n as f64;
-    let mut truth = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let mut mu = 0.0;
-            for sj in 0..2 {
-                let y = 1.0 - (j as f64 + (sj as f64 + 0.5) / 2.0) * h;
-                for si in 0..2 {
-                    let x = -1.0 + (i as f64 + (si as f64 + 0.5) / 2.0) * h;
-                    mu += phantom3_mu(x, y, z0);
-                }
-            }
-            truth[j * n + i] = 1000.0 * (mu / 4.0 - 1.0);
-        }
-    }
+    // Truth slice at z0.
+    let truth = truth_slice(PHANTOM3, n, z0);
 
     let ph = phantom(1);
     let mut inp_m = inp.clone();
@@ -1212,7 +1137,9 @@ fn helical(inp: &Input) -> Output {
     let scan_len = 1.0;
     let extra_rot = if inp.helical_interp == 1 { 1.0 } else { 0.5 };
     let dose_factor = (scan_len + extra_rot * feed) / scan_len;
-    out.dose_mgy = inp.dose_mgy() * dose_factor;
+    // CTDIvol = CTDIw / pitch at fixed mAs per rotation: a slower
+    // table irradiates every slice for more of the rotation.
+    out.dose_mgy = inp.dose_mgy() / inp.pitch * dose_factor;
     let quality = 100.0 * (-out.rmse_hu / 120.0).exp()
         * (0.55 + 0.45 * (out.cnr / 4.0).min(1.0));
     out.score = (quality - 12.0 * (1.0 + out.dose_mgy / 15.0).log10())
@@ -1571,6 +1498,31 @@ fn pcd_edges(bins: usize) -> Vec<f64> {
     }
 }
 
+/// Least-squares pseudo-inverse (A^T A)^-1 A^T of the bin x material
+/// basis restricted to materials first..3; other rows are zero.
+fn pseudo_inverse(basis: &[[f64; 3]], first: usize) -> [Vec<f64>; 3] {
+    let nb = basis.len();
+    let dot = |i: usize, j: usize| basis.iter().map(|b| b[i] * b[j]).sum::<f64>();
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = if i.min(j) >= first { dot(i, j) }
+                 else if i == j { 1.0 } else { 0.0 };
+        }
+    }
+    // Inverse of a symmetric 3x3 matrix by cofactors.
+    let cof = |i: usize, j: usize| {
+        let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+        let (c, d) = ((j + 1) % 3, (j + 2) % 3);
+        m[a][c] * m[b][d] - m[a][d] * m[b][c]
+    };
+    let det: f64 = (0..3).map(|j| m[0][j] * cof(0, j)).sum();
+    std::array::from_fn(|i| (0..nb).map(|b| {
+        if i < first { return 0.0; }
+        (first..3).map(|j| cof(j, i) / det * basis[b][j]).sum()
+    }).collect())
+}
+
 /// Photon-counting detector CT: energy-resolving bins over the
 /// polychromatic spectrum, per-bin Poisson counts, image-domain
 /// three-material (water / iodine / gadolinium) decomposition by
@@ -1624,6 +1576,12 @@ fn photon_counting(inp: &Input) -> Output {
     let mut sino_total = vec![0.0; inp.views * inp.rays];
     let mut p_max = 0.0f64;
     let mut min_t = 1.0f64;
+    // Per energy sample: weight, detector bin, mu of each material.
+    let samples: Vec<(f64, usize, [f64; 7])> = fine.iter().filter_map(|&(e, w)| {
+        let b = (0..nb).find(|&b| e >= edges[b] && e < edges[b + 1])?;
+        Some((w, b, std::array::from_fn(|m| MU_REF * material_ratio(m, e))))
+    }).collect();
+    let mut lambda = vec![0.0; nb];
     for view in 0..inp.views {
         let vg = view_geometry(inp, view);
         let (mdx, mdy, mrot) = crate::motion_at(inp, view);
@@ -1641,23 +1599,13 @@ fn photon_counting(inp: &Input) -> Output {
         for ray in 0..inp.rays {
             let (path, _) = ray_path(&moved, vg.origins[ray], vg.dirs[ray]);
             // Expected counts per bin.
-            let mut lambda = vec![0.0; nb];
+            lambda.fill(0.0);
             let mut t_photon = 0.0;
-            for &(e, w) in &fine {
-                let mut p = 0.0;
-                for mat in 0..7 {
-                    if path[mat] != 0.0 {
-                        p += MU_REF * material_ratio(mat, e) * path[mat];
-                    }
-                }
-                let t = (-p).exp();
-                t_photon += w * t;
-                for b in 0..nb {
-                    if e >= edges[b] && e < edges[b + 1] {
-                        lambda[b] += i0 * w * t;
-                        break;
-                    }
-                }
+            for (w, b, mu) in &samples {
+                let p: f64 = mu.iter().zip(&path).map(|(m, l)| m * l).sum();
+                let t = w * (-p).exp();
+                t_photon += t;
+                lambda[*b] += i0 * t;
             }
             // Pulse pileup: paralysable-ish count loss, rate
             // proportional to transmitted photon flux. Spectral
@@ -1707,47 +1655,25 @@ fn photon_counting(inp: &Input) -> Output {
         bin_mu.push(img);
     }
 
-    // --- three-material decomposition (least squares, pinv of basis)
-    // Normal equations M^T M (3x3), invert by adjugate.
-    let mut mtm = [[0.0; 3]; 3];
-    for b in 0..nb {
-        for i in 0..3 {
-            for j in 0..3 {
-                mtm[i][j] += basis[b][i] * basis[b][j];
-            }
-        }
-    }
-    let inv3 = |m: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
-        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        let d = if det.abs() < 1e-18 { 1e-18 } else { det };
-        [
-            [(m[1][1] * m[2][2] - m[1][2] * m[2][1]) / d,
-             (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / d,
-             (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / d],
-            [(m[1][2] * m[2][0] - m[1][0] * m[2][2]) / d,
-             (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / d,
-             (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / d],
-            [(m[1][0] * m[2][1] - m[1][1] * m[2][0]) / d,
-             (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / d,
-             (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / d],
-        ]
-    };
-    let mtm_inv = inv3(mtm);
-    // pinv[m][b] = sum_k mtm_inv[m][k] * basis[b][k]
-    let mut pinv = vec![vec![0.0; nb]; 3];
-    for m in 0..3 {
-        for b in 0..nb {
-            pinv[m][b] = (0..3).map(|k| mtm_inv[m][k] * basis[b][k]).sum();
-        }
-    }
+    // --- three-material decomposition: least squares over the bins
+    // that received photons. Fewer than three such bins (2-bin
+    // detector, or a kVp below the upper thresholds) cannot separate
+    // three materials; then the water component is fixed to 1 inside
+    // tissue (contrast agent dissolved in water, the usual volume
+    // constraint) and only iodine and gadolinium are fitted.
+    let usable = bin_frac.iter().filter(|f| **f > 1e-6).count();
+    let first = if usable >= 3 { 0 } else { 1 }; // first fitted component
+    let pinv = pseudo_inverse(&basis, first);
     let mut iodine = vec![0.0; n * n];   // mg/mL
     let mut gadolinium = vec![0.0; n * n]; // mg/mL
     for k in 0..n * n {
+        // Outside tissue-like voxels the constraint does not hold.
+        if first == 1 && !(0.8..2.0).contains(&bin_mu[0][k]) { continue; }
         let mut comp = [0.0; 3];
-        for m in 0..3 {
-            comp[m] = (0..nb).map(|b| pinv[m][b] * bin_mu[b][k]).sum();
+        for (m, c) in comp.iter_mut().enumerate() {
+            *c = (0..nb).map(|b| {
+                pinv[m][b] * (bin_mu[b][k] - first as f64 * basis[b][0])
+            }).sum();
         }
         iodine[k] = MGML_PER_I * comp[1];
         gadolinium[k] = MGML_PER_I * comp[2];
@@ -1947,8 +1873,6 @@ fn subset_fbp(inp: &Input, views_data: &[(f64, Vec<f64>)]) -> Vec<f64> {
     let n = inp.grid;
     let h = 2.0 / n as f64;
     let ds = 2.0 / inp.rays as f64;
-    let cutoff_eff = inp.cutoff * (ds / h).min(1.0);
-    let filt = if inp.filter == 0 { 2 } else { inp.filter };
     // (angle mod pi, row possibly flipped)
     let mut items: Vec<(f64, Vec<f64>)> = views_data.iter().map(|(ang, row)| {
         let a = ang.rem_euclid(2.0 * PI);
@@ -1962,33 +1886,29 @@ fn subset_fbp(inp: &Input, views_data: &[(f64, Vec<f64>)]) -> Vec<f64> {
     let m = items.len();
     let mut img = vec![0.0; n * n];
     if m == 0 { return img; }
-    for k in 0..m {
-        let prev = items[(k + m - 1) % m].0;
-        let next = items[(k + 1) % m].0;
-        let gap_prev = (items[k].0 - prev).rem_euclid(PI);
-        let gap_next = (next - items[k].0).rem_euclid(PI);
-        let w = 0.5 * (gap_prev + gap_next);
+    let scale = 1.0 / (UNIT_CM * MU_REF);
+    let views: Vec<(f64, f64, f64)> = (0..m).map(|k| {
         let theta = items[k].0;
-        let q = filter_row(&items[k].1, ds, filt, cutoff_eff);
-        let (ct, st) = (theta.cos(), theta.sin());
-        for j in 0..n {
-            let y = 1.0 - (j as f64 + 0.5) * h;
-            for i in 0..n {
+        let gap_prev = (theta - items[(k + m - 1) % m].0).rem_euclid(PI);
+        let gap_next = (items[(k + 1) % m].0 - theta).rem_euclid(PI);
+        (theta.cos(), theta.sin(), scale * 0.5 * (gap_prev + gap_next))
+    }).collect();
+    let kind = if inp.filter == 0 { 2 } else { inp.filter };
+    let filter = RowFilter::new(inp.rays, ds, kind,
+                                inp.cutoff * (ds / h).min(1.0), Detector::Flat);
+    let mut q: Vec<f64> = items.iter().flat_map(|it| it.1.iter().copied()).collect();
+    par_chunks_mut(&mut q, 16 * inp.rays, |_, rows| filter.apply(rows));
+    par_chunks_mut(&mut img, n, |j, line| {
+        let y = 1.0 - (j as f64 + 0.5) * h;
+        let (i0, i1) = crate::recon::fov_span(n, y);
+        for (row, &(c, s, w)) in q.chunks_exact(inp.rays).zip(&views) {
+            for (i, px) in line.iter_mut().enumerate().take(i1).skip(i0) {
                 let x = -1.0 + (i as f64 + 0.5) * h;
-                let s = x * ct + y * st;
-                let pos = (s + 1.0) / ds - 0.5;
-                let i0 = pos.floor() as i32;
-                let f = pos - i0 as f64;
-                let get = |ii: i32| -> f64 {
-                    if ii < 0 || ii >= inp.rays as i32 { 0.0 }
-                    else { q[ii as usize] }
-                };
-                img[j * n + i] += w * (get(i0) * (1.0 - f) + get(i0 + 1) * f);
+                let pos = (x * c + y * s + 1.0) / ds - 0.5;
+                *px += w * crate::recon::interp_pos(row, pos);
             }
         }
-    }
-    let scale = 1.0 / (UNIT_CM * MU_REF);
-    for v in img.iter_mut() { *v *= scale; }
+    });
     img
 }
 
@@ -2054,19 +1974,7 @@ fn cardiac(inp: &Input) -> Output {
     }
 
     // Water calibration, as in 2D.
-    let calib = if inp.mono {
-        mu_water(inp.mono_kev) / MU_REF
-    } else {
-        let (energies, ws) = spectrum(inp.kvp);
-        let l_ref = 12.0;
-        let mut t = 0.0;
-        for b in 0..9 {
-            if ws[b] > 0.0 {
-                t += ws[b] * (-mu_water(energies[b]) * l_ref).exp();
-            }
-        }
-        (-t.ln()) / (MU_REF * l_ref)
-    };
+    let calib = water_calibration(inp);
     let mut mu_gated = subset_fbp(inp, &gated_views);
     let mut mu_ungated = subset_fbp(inp, &all_views);
     for v in mu_gated.iter_mut() { *v /= calib; }
@@ -2297,7 +2205,8 @@ const ABDOMEN: &[Ellipse] = &[
     el2(0.200, 0.120, 0.050, 0.340, 0.0, 0.98, MAT_SOFT), // bowel loops
     el2(0.110, 0.170, 0.420, -0.300, 0.0, 1.05, MAT_SOFT),// kidney R
     el2(0.110, 0.170, -0.420, -0.300, 0.0, 1.05, MAT_SOFT),// kidney L
-    el2(0.050, 0.050, -0.070, -0.180, 0.0, 1.35, MAT_IODINE), // aorta
+    // aorta: iodinated blood = water base + iodine excess
+    Ellipse { base: 1.0, ..el2(0.050, 0.050, -0.070, -0.180, 0.0, 1.35, MAT_IODINE) },
     el2(0.060, 0.060, 0.100, -0.160, 0.0, 1.02, MAT_SOFT),// IVC
     el2(0.130, 0.110, 0.0, -0.420, 0.0, 2.05, MAT_BONE),  // vertebral body
     el2(0.070, 0.035, 0.820, -0.250, -35.0, 1.95, MAT_BONE), // ribs
@@ -2372,14 +2281,14 @@ fn organ_weight(z: usize, organ: usize) -> f64 {
 
 /// Organ-dose proxy for one protocol's mA matrix [slice][view]:
 /// slice-proximity x anterior-angle weighted mean mA (see header).
-fn organ_proxy(ma: &[Vec<f64>], angles: &[f64], organ: usize) -> f64 {
+fn organ_proxy(ma: &[Vec<f64>], angles: &[f64], geometry: usize,
+               organ: usize) -> f64 {
     let mut num = 0.0;
     let mut den = 0.0;
     for (z, row) in ma.iter().enumerate() {
         let w = organ_weight(z, organ);
         let mean_v: f64 = row.iter().zip(angles).map(|(m, beta)| {
-            let anterior = beta.sin().max(0.0);
-            m * (0.15 + 0.85 * anterior * anterior)
+            m * anterior_dose_weight(geometry, *beta)
         }).sum::<f64>() / row.len().max(1) as f64;
         num += w * mean_v;
         den += w;
@@ -2420,7 +2329,7 @@ fn tcm_stack(inp: &Input) -> Output {
         for v in 0..views {
             let ang = (inp.tcm_strength * (p_centre[v] - mean_p))
                 .exp().clamp(0.25, 3.0);
-            let anterior = angles[v].sin().max(0.0);
+            let anterior = anterior_fraction(inp.geometry, angles[v]);
             let spare = 1.0 - 0.65 * inp.organ_sparing * g
                 * anterior.powi(4);
             ma_angular[z][v] = ang * spare;
@@ -2518,11 +2427,11 @@ fn tcm_stack(inp: &Input) -> Output {
     let (saving_angular, saving_full) =
         (saving(mean_angular), saving(mean_full_noise));
     let organ_full: Vec<f64> = (0..3)
-        .map(|o| organ_proxy(&ma_full, &angles, o)).collect();
+        .map(|o| organ_proxy(&ma_full, &angles, inp.geometry, o)).collect();
     let organ_fixed: Vec<f64> = (0..3)
-        .map(|o| organ_proxy(&ma_fixed, &angles, o)).collect();
+        .map(|o| organ_proxy(&ma_fixed, &angles, inp.geometry, o)).collect();
     let organ_angular: Vec<f64> = (0..3)
-        .map(|o| organ_proxy(&ma_angular, &angles, o)).collect();
+        .map(|o| organ_proxy(&ma_angular, &angles, inp.geometry, o)).collect();
     let ma_z: Vec<f64> = ma_full.iter()
         .map(|row| mean(row)).collect();
     let ma_min = ma_full.iter().flatten().cloned()

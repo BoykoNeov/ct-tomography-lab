@@ -12,7 +12,7 @@
 //! PixelData holding HU directly (slope 1, intercept 0).
 //!
 //! Reader: tolerant Explicit-VR-LE parser — skips unknown elements
-//! (including sequences with undefined length), extracts the tags
+//! (including nested sequences of undefined length), extracts the tags
 //! above plus PixelData, applies rescale to get HU. Other transfer
 //! syntaxes (implicit VR, big endian, compressed) are rejected with
 //! a clear error rather than misread.
@@ -58,12 +58,17 @@ fn pad_even(v: &mut Vec<u8>, pad: u8) {
     }
 }
 
+/// VRs whose explicit encoding has 2 reserved bytes + u32 length.
+fn long_form(vr: &str) -> bool {
+    matches!(vr, "OB" | "OD" | "OF" | "OL" | "OV" | "OW" | "SQ" | "SV"
+                 | "UC" | "UN" | "UR" | "UT" | "UV")
+}
+
 fn elem(out: &mut Vec<u8>, group: u16, element: u16, vr: &str, value: &[u8]) {
     out.extend_from_slice(&group.to_le_bytes());
     out.extend_from_slice(&element.to_le_bytes());
     out.extend_from_slice(vr.as_bytes());
-    // Long-form VRs use 2 reserved bytes + u32 length.
-    if matches!(vr, "OB" | "OW" | "OF" | "SQ" | "UC" | "UR" | "UT" | "UN") {
+    if long_form(vr) {
         out.extend_from_slice(&[0, 0]);
         out.extend_from_slice(&(value.len() as u32).to_le_bytes());
     } else {
@@ -107,22 +112,40 @@ pub fn write_dicom(hu: &[f64], n: usize, seed: u64,
     elem(&mut out, 0x0002, 0x0000, "UL", &(meta.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta);
 
-    // ---- Dataset (Explicit VR Little Endian)
+    // Position of the CENTRE of the first voxel, mm.
+    let first = -125.0 + 0.5 * pixel_spacing;
+
+    // ---- Dataset (Explicit VR Little Endian). Tags must ascend, and
+    // the type 1/2 attributes of the CT Image IOD must be present
+    // (empty is allowed for type 2), or strict readers reject the file.
     let d = &mut out;
+    elem_str(d, 0x0008, 0x0008, "CS", "DERIVED\\SECONDARY\\AXIAL"); // Image Type
     elem_str(d, 0x0008, 0x0016, "UI", CT_IMAGE_STORAGE); // SOP Class
     elem_str(d, 0x0008, 0x0018, "UI", &sop_uid);         // SOP Instance
     elem_str(d, 0x0008, 0x0020, "DA", "20261215");       // Study Date
     elem_str(d, 0x0008, 0x0030, "TM", "120000");         // Study Time
+    elem_str(d, 0x0008, 0x0050, "SH", "");               // Accession Number
     elem_str(d, 0x0008, 0x0060, "CS", "CT");             // Modality
+    elem_str(d, 0x0008, 0x0070, "LO", "CT Tomography Lab (simulated)");
+    elem_str(d, 0x0008, 0x0090, "PN", "");               // Referring Physician
     elem_str(d, 0x0008, 0x1030, "LO", description);      // Study Description
     elem_str(d, 0x0010, 0x0010, "PN", "CT^LAB");         // Patient Name
     elem_str(d, 0x0010, 0x0020, "LO", "CTLAB-001");      // Patient ID
+    elem_str(d, 0x0010, 0x0030, "DA", "");               // Birth Date
+    elem_str(d, 0x0010, 0x0040, "CS", "O");              // Sex
+    elem_str(d, 0x0018, 0x0050, "DS", "5");              // Slice Thickness
+    elem_str(d, 0x0018, 0x0060, "DS", "");               // kVp (type 2)
     elem_str(d, 0x0020, 0x000D, "UI", &study_uid);       // Study UID
     elem_str(d, 0x0020, 0x000E, "UI", &series_uid);      // Series UID
+    elem_str(d, 0x0020, 0x0010, "SH", "1");              // Study ID
     elem_str(d, 0x0020, 0x0011, "IS", "1");              // Series Number
+    elem_str(d, 0x0020, 0x0012, "IS", "1");              // Acquisition Number
     elem_str(d, 0x0020, 0x0013, "IS", "1");              // Instance Number
-    elem_str(d, 0x0020, 0x0032, "DS", "-125\\-125\\0");  // Image Position
+    elem_str(d, 0x0020, 0x0032, "DS",
+             &format!("{:.4}\\{:.4}\\0", first, first));  // Image Position
     elem_str(d, 0x0020, 0x0037, "DS", "1\\0\\0\\0\\1\\0"); // Orientation
+    elem_str(d, 0x0020, 0x0052, "UI", &uid(seed, 4));    // Frame of Reference
+    elem_str(d, 0x0020, 0x1040, "LO", "");               // Position Reference
     elem_us(d, 0x0028, 0x0002, 1);                       // Samples/Pixel
     elem_str(d, 0x0028, 0x0004, "CS", "MONOCHROME2");    // Photometric
     elem_us(d, 0x0028, 0x0010, n as u16);                // Rows
@@ -137,7 +160,7 @@ pub fn write_dicom(hu: &[f64], n: usize, seed: u64,
     elem_str(d, 0x0028, 0x1051, "DS", &format!("{:.0}", window_width));
     elem_str(d, 0x0028, 0x1052, "DS", "0");              // Rescale Intercept
     elem_str(d, 0x0028, 0x1053, "DS", "1");              // Rescale Slope
-    elem_str(d, 0x0018, 0x0050, "DS", "5");              // Slice Thickness
+    elem_str(d, 0x0028, 0x1054, "LO", "HU");             // Rescale Type
     // PixelData: signed 16-bit HU, clamped.
     let mut pixels = Vec::with_capacity(n * n * 2);
     for v in hu.iter().take(n * n) {
@@ -161,75 +184,79 @@ fn trim_str(b: &[u8]) -> String {
     String::from_utf8_lossy(b).trim_end_matches([' ', '\0']).trim().to_string()
 }
 
-/// Parse one Explicit-VR-LE element at `pos`; returns
-/// (group, element, vr, value_start, value_len, next_pos).
-/// Undefined-length values (sequences / encapsulated pixel data) are
-/// skipped to their delimitation item where possible.
-fn parse_element(b: &[u8], pos: usize)
-    -> Result<(u16, u16, String, usize, usize, usize), String>
+/// One parsed element header plus where its value and the next
+/// element are. All offsets are checked against the buffer.
+struct Element {
+    group: u16,
+    element: u16,
+    start: usize,
+    len: usize,
+    next: usize,
+}
+
+const UNDEFINED: u32 = 0xFFFF_FFFF;
+
+/// End offset of a `len`-byte value at `start`, if it fits in `b`.
+/// Lengths come from the file, so the sum may overflow (32-bit WASM).
+fn value_end(b: &[u8], start: usize, len: u32) -> Result<usize, String> {
+    start.checked_add(len as usize).filter(|end| *end <= b.len())
+        .ok_or_else(|| format!("element at offset {} overruns file ({} bytes claimed)",
+                               start, len))
+}
+
+/// Skip a sequence of undefined length whose items start at `pos`;
+/// returns (offset of the delimiter, offset after it). Items may
+/// themselves have undefined length and contain further sequences.
+fn skip_sequence(b: &[u8], mut pos: usize, depth: usize)
+    -> Result<(usize, usize), String>
 {
-    let group = read_u16(b, pos).ok_or("unexpected end of file")?;
-    let element = read_u16(b, pos + 2).ok_or("unexpected end of file")?;
-    if group == 0xFFFE {
-        // Item / delimitation tags: u32 length follows.
-        let len = read_u32(b, pos + 4).ok_or("unexpected end of file")? as usize;
-        if len == 0xFFFF_FFFF {
-            return Err("undefined-length item in dataset".to_string());
+    const EOF: &str = "unterminated undefined-length element";
+    if depth > 16 { return Err("sequences nested too deeply".to_string()); }
+    loop {
+        let tag = (read_u16(b, pos).ok_or(EOF)?, read_u16(b, pos + 2).ok_or(EOF)?);
+        let len = read_u32(b, pos + 4).ok_or(EOF)?;
+        match tag {
+            (0xFFFE, 0xE0DD) => return Ok((pos, pos + 8)),
+            (0xFFFE, 0xE000) if len != UNDEFINED => pos = value_end(b, pos + 8, len)?,
+            (0xFFFE, 0xE000) => {
+                pos += 8;
+                while (read_u16(b, pos), read_u16(b, pos + 2))
+                    != (Some(0xFFFE), Some(0xE00D))
+                {
+                    pos = parse_element(b, pos, depth + 1)?.next;
+                }
+                pos += 8;
+            }
+            _ => return Err(format!("expected a sequence item at offset {}", pos)),
         }
-        return Ok((group, element, "ITEM".to_string(), pos + 8, len,
-                   pos + 8 + len));
     }
-    let vr_bytes = b.get(pos + 4..pos + 6).ok_or("unexpected end of file")?;
-    let vr = String::from_utf8_lossy(vr_bytes).to_string();
-    if !vr.bytes().all(|c| c.is_ascii_uppercase()) {
+}
+
+/// Parse the Explicit-VR-LE element at `pos`. Sequences of undefined
+/// length are skipped to their delimiter; compressed pixel data never
+/// gets here (rejected by transfer syntax).
+fn parse_element(b: &[u8], pos: usize, depth: usize) -> Result<Element, String> {
+    const EOF: &str = "unexpected end of file";
+    let group = read_u16(b, pos).ok_or(EOF)?;
+    let element = read_u16(b, pos + 2).ok_or(EOF)?;
+    let vr_bytes = b.get(pos + 4..pos + 6).ok_or(EOF)?;
+    if !vr_bytes.iter().all(|c| c.is_ascii_uppercase()) {
         return Err(format!(
             "invalid VR {:?} at offset {} — not Explicit VR Little Endian?",
-            vr, pos));
+            String::from_utf8_lossy(vr_bytes), pos));
     }
-    let (vstart, vlen) = if matches!(vr.as_str(),
-        "OB" | "OW" | "OF" | "SQ" | "UC" | "UR" | "UT" | "UN")
-    {
-        let len = read_u32(b, pos + 8).ok_or("unexpected end of file")?;
-        (pos + 12, len)
+    let vr = std::str::from_utf8(vr_bytes).unwrap_or("");
+    let (start, len) = if long_form(vr) {
+        (pos + 12, read_u32(b, pos + 8).ok_or(EOF)?)
     } else {
-        let len = read_u16(b, pos + 6).ok_or("unexpected end of file")? as u32;
-        (pos + 8, len)
+        (pos + 8, read_u16(b, pos + 6).ok_or(EOF)? as u32)
     };
-    if vlen == 0xFFFF_FFFF {
-        // Undefined length: scan for sequence delimitation item
-        // (FFFE,E0DD) — adequate for skipping sequences we ignore;
-        // encapsulated (compressed) pixel data is rejected upstream
-        // by transfer syntax, so this path is for sequences only.
-        let mut p = vstart;
-        loop {
-            if p + 8 > b.len() {
-                return Err("unterminated undefined-length element".to_string());
-            }
-            let g = read_u16(b, p).unwrap();
-            let e = read_u16(b, p + 2).unwrap();
-            if g == 0xFFFE && e == 0xE0DD {
-                return Ok((group, element, vr, vstart, p - vstart, p + 8));
-            }
-            // Skip one item (defined length) or step forward.
-            if g == 0xFFFE && e == 0xE000 {
-                let ilen = read_u32(b, p + 4).unwrap_or(0) as usize;
-                if ilen == 0xFFFF_FFFF {
-                    p += 8;
-                } else {
-                    p += 8 + ilen;
-                }
-            } else {
-                p += 2;
-            }
-        }
+    if len == UNDEFINED {
+        let (end, next) = skip_sequence(b, start, depth)?;
+        return Ok(Element { group, element, start, len: end - start, next });
     }
-    let vlen = vlen as usize;
-    if vstart + vlen > b.len() {
-        return Err(format!(
-            "element ({:04X},{:04X}) overruns file ({} bytes claimed)",
-            group, element, vlen));
-    }
-    Ok((group, element, vr, vstart, vlen, vstart + vlen))
+    let next = value_end(b, start, len)?;
+    Ok(Element { group, element, start, len: len as usize, next })
 }
 
 /// Read a DICOM file (Explicit VR Little Endian subset).
@@ -246,6 +273,7 @@ pub fn read_dicom(b: &[u8]) -> Result<DicomImage, String> {
         pixel_spacing_mm: 0.0, slice_thickness_mm: 0.0,
         transfer_syntax: String::new(), sop_class_uid: String::new(),
     };
+    let mut samples_per_pixel = 1u16;
     let mut bits_allocated = 16u16;
     let mut pixel_representation = 0u16;
     let mut rescale_slope = 1.0f64;
@@ -253,8 +281,8 @@ pub fn read_dicom(b: &[u8]) -> Result<DicomImage, String> {
     let mut pixel_data: Option<(usize, usize)> = None;
     let mut in_meta = true;
     while pos + 8 <= b.len() {
-        let (group, element, _vr, vstart, vlen, next) =
-            parse_element(b, pos)?;
+        let Element { group, element, start: vstart, len: vlen, next } =
+            parse_element(b, pos, 0)?;
         let value = &b[vstart..vstart + vlen];
         if group != 0x0002 {
             if in_meta {
@@ -288,6 +316,8 @@ pub fn read_dicom(b: &[u8]) -> Result<DicomImage, String> {
                 img.pixel_spacing_mm = s.split('\\').next()
                     .and_then(|v| v.parse().ok()).unwrap_or(0.0);
             }
+            (0x0028, 0x0002) => samples_per_pixel =
+                read_u16(value, 0).unwrap_or(1),
             (0x0028, 0x0100) => bits_allocated =
                 read_u16(value, 0).unwrap_or(16),
             (0x0028, 0x0103) => pixel_representation =
@@ -314,6 +344,10 @@ pub fn read_dicom(b: &[u8]) -> Result<DicomImage, String> {
     }
     if img.rows == 0 || img.cols == 0 {
         return Err("missing Rows/Columns tags".to_string());
+    }
+    if samples_per_pixel != 1 {
+        return Err(format!("{} samples per pixel: only greyscale images are \
+                            supported", samples_per_pixel));
     }
     let (pstart, plen) = pixel_data.ok_or("missing PixelData (7FE0,0010)")?;
     let npix = img.rows * img.cols;

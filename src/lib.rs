@@ -597,15 +597,75 @@ impl Input {
         self
     }
     pub fn i0(&self) -> f64 { 10f64.powf(self.log10_i0) }
-    /// Toy CTDIvol calibration: 2e5 photons/ray, 120 kVp, 360 views
-    /// is ~40 mGy (head CT territory). Scales with fluence, views, kVp^2.5.
+    /// Toy CTDIvol calibration: 2e5 photons/ray, 256 rays, 120 kVp,
+    /// 360 views is ~40 mGy (head CT territory). Scales with the total
+    /// photon count (per ray x rays x views) and kVp^2.5: the flux
+    /// control is per ray, so a finer detector costs dose.
     pub fn dose_mgy(&self) -> f64 {
         // Bowtie: fluence profile 1 - b*u^2 across the detector has
         // mean 1 - b/3, so patient dose drops by that factor at
         // matched centre-ray flux.
         40.0 * (self.i0() / 2.0e5) * (self.views as f64 / 360.0)
+            * (self.rays as f64 / 256.0)
             * (self.kvp / 120.0).powf(2.5) * (1.0 - self.bowtie / 3.0)
     }
+}
+
+/// Tube position that matters for organ dose: 1 with the X-ray source directly anterior (+y), 0 at the sides and behind.
+/// The two geometries place the source differently for the same view
+/// angle: fan at FAN_D*(cos, sin), parallel at (sin, -cos).
+pub fn anterior_fraction(geometry: usize, angle: f64) -> f64 {
+    let y = if geometry == 0 { -angle.cos() } else { angle.sin() };
+    y.max(0.0)
+}
+
+/// Relative organ dose per unit mA for a surface organ: 0.15 from
+/// behind or the side, 1.0 with the source directly in front.
+pub fn anterior_dose_weight(geometry: usize, angle: f64) -> f64 {
+    let a = anterior_fraction(geometry, angle);
+    0.15 + 0.85 * a * a
+}
+
+/// Water calibration factor: the attenuation a 12 cm water path shows
+/// under this input's spectrum, relative to 65 keV. Reconstructions
+/// are divided by it so water reads ~0 HU.
+pub fn water_calibration(inp: &Input) -> f64 {
+    if inp.mono { return mu_water(inp.mono_kev) / MU_REF; }
+    const L_REF: f64 = 12.0;
+    let (energies, weights) = spectrum(inp.kvp);
+    let t: f64 = energies.iter().zip(&weights)
+        .map(|(e, w)| w * (-mu_water(*e) * L_REF).exp()).sum();
+    -t.ln() / (MU_REF * L_REF)
+}
+
+/// Run `f(chunk_index, chunk)` over consecutive chunks of `data`, on
+/// all cores natively and in order in the browser. Each chunk is
+/// written by one call only, so results never depend on threading.
+pub fn par_chunks_mut<T: Send, F>(data: &mut [T], chunk: usize, f: F)
+where F: Fn(usize, &mut [T]) + Sync {
+    let chunk = chunk.max(1);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let jobs = data.len().div_ceil(chunk);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get()).min(jobs);
+        if threads > 1 {
+            let queue = std::sync::Mutex::new(data.chunks_mut(chunk).enumerate());
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| loop {
+                        let next = queue.lock().unwrap().next();
+                        match next {
+                            Some((i, c)) => f(i, c),
+                            None => break,
+                        }
+                    });
+                }
+            });
+            return;
+        }
+    }
+    for (i, c) in data.chunks_mut(chunk).enumerate() { f(i, c); }
 }
 
 // -------------------------------------------------------------- acquisition
@@ -835,6 +895,7 @@ pub fn spectrum_model(inp: &Input) -> SpectrumModel {
 
 impl SpectrumModel {
     pub fn transmission(&self, path: &[f64; 7]) -> f64 {
+        if path.iter().all(|l| *l == 0.0) { return 1.0; } // air
         if self.mono {
             let mut p = 0.0;
             for mat in 0..7 { p += self.mu_bin[mat][0] * path[mat]; }
@@ -918,7 +979,7 @@ fn tcm_curve_ellipses(inp: &Input, ellipses: &[Ellipse])
             .clamp(0.25, 3.0);
         if inp.organ_sparing > 0.0 {
             let vg = view_geometry(inp, view);
-            let anterior = vg.angle.sin().max(0.0);
+            let anterior = anterior_fraction(inp.geometry, vg.angle);
             m *= 1.0 - 0.65 * inp.organ_sparing * anterior.powi(4);
         }
         m
@@ -967,8 +1028,7 @@ pub fn acquire_ellipses_ma(inp: &Input, ellipses: &[Ellipse],
         let mut acc = 0.0;
         for view in 0..inp.views {
             let vg = view_geometry(inp, view);
-            let anterior = vg.angle.sin().max(0.0);
-            acc += ma_curve[view] * (0.15 + 0.85 * anterior * anterior);
+            acc += ma_curve[view] * anterior_dose_weight(inp.geometry, vg.angle);
         }
         acc / inp.views.max(1) as f64
     };
@@ -1478,29 +1538,17 @@ pub fn pipeline_mu(inp: &Input, mut acq: Acquisition,
     // before dispatch because method 4 (Learned PnP) denoises in
     // calibrated HU units — the units it was trained in — and
     // returns an already-calibrated image.
-    let calib = if inp.bhc {
-        1.0
-    } else if inp.mono {
-        mu_water(inp.mono_kev) / MU_REF
-    } else {
-        let (energies, weights) = spectrum(inp.kvp);
-        let l_ref = 12.0;
-        let mut t = 0.0;
-        for b in 0..9 {
-            if weights[b] > 0.0 {
-                t += weights[b] * (-mu_water(energies[b]) * l_ref).exp();
-            }
-        }
-        (-t.ln()) / (MU_REF * l_ref)
-    };
+    // BHC is a no-op for monoenergetic data, which therefore still
+    // needs its mu(E) calibration.
+    let calib = if inp.bhc && !inp.mono { 1.0 } else { water_calibration(inp) };
     let (mut mu_img, rmse_curve_raw, residual, iters_done) = if inp.method == 4 {
         let r = recon::pnp(inp, &acq.sino, truth_hu, calib);
         (r.img, r.rmse_curve, r.residual, r.iterations_done)
     } else if inp.method == 3 {
-        let r = recon::mbir(inp, &acq.sino, truth_hu);
+        let r = recon::mbir(inp, &acq.sino, truth_hu, calib);
         (r.img, r.rmse_curve, r.residual, inp.iterations)
     } else if inp.method >= 1 {
-        let r = recon::sart(inp, &acq.sino, truth_hu);
+        let r = recon::sart(inp, &acq.sino, truth_hu, calib);
         (r.img, r.rmse_curve, r.residual, inp.iterations)
     } else {
         (recon::fbp(inp, &acq.sino), Vec::new(), 0.0, 0)
@@ -1599,27 +1647,15 @@ pub fn build_output_rois(inp: &Input,
     let dose_pen = 12.0 * (1.0 + dose / 15.0).log10();
     let score = (quality - dose_pen).clamp(0.0, 100.0);
 
-    // Theory curves: FBP noise sigma ~ K * sqrt(exp(p_bar)/I0) /
-    // (detector pitch * sqrt(views)) with K calibrated on the anchors.
-    let p_bar: f64 = 2.2; // typical central path, dimensionless
-    let det_pitch_mm = 2.0 * UNIT_CM * 10.0 / inp.rays as f64;
-    let filter_noise_factor = [0.2, 1.0, 0.72, 0.45, 0.62][inp.filter];
-    let noise_theory = if inp.method == 4 {
-        // Learned PnP: measured background noise is ~0.3x the
-        // iterative-theory curve at matched settings (head
-        // low-dose: 6-9 HU measured vs 21-28 theory).
-        0.3 * 22000.0 * (p_bar.exp() / inp.i0()).sqrt()
-            / (det_pitch_mm * (inp.views as f64).sqrt())
-            / (1.0 + inp.iterations as f64 * inp.prior * 2.0).sqrt()
-    } else if inp.method >= 1 {
-        // iterative: roughly FBP noise / sqrt(1 + iterations*prior*4)
-        22000.0 * (p_bar.exp() / inp.i0()).sqrt()
-            / (det_pitch_mm * (inp.views as f64).sqrt())
-            / (1.0 + inp.iterations as f64 * inp.prior * 2.0).sqrt()
-    } else {
-        22000.0 * filter_noise_factor * (p_bar.exp() / inp.i0()).sqrt()
-            / (det_pitch_mm * (inp.views as f64).sqrt() * inp.cutoff.powf(1.5))
-    };
+    // Predicted noise at the background ROI: Poisson error propagation
+    // through FBP. Iterative methods have no closed form; for them the
+    // value is what FBP (Shepp-Logan, full cutoff) would give on the
+    // same data, the yardstick for how much noise they remove.
+    let calib = if inp.bhc && !inp.mono { 1.0 } else { water_calibration(&inp) };
+    let fbp_inp = if inp.method == 0 { inp.clone() }
+                  else { Input { filter: 2, cutoff: 1.0, ..inp.clone() } };
+    let noise_theory = recon::fbp_noise_hu(&fbp_inp, &sinogram,
+                                           background.0, background.1, calib);
     let (lesion_true, _) = roi_stats(&truth_hu, n, lesion.0, lesion.1, lesion.2);
     let (bg_true, _) = roi_stats(&truth_hu, n, background.0, background.1, background.2);
     let cnr_theory = if noise_theory > 0.01 {
@@ -1767,13 +1803,18 @@ pub fn flatten(out: &Output) -> Vec<f64> {
 }
 
 pub fn to_json(out: &Output) -> String {
+    use std::fmt::Write;
     let flat = flatten(out);
     let mut s = String::with_capacity(flat.len() * 8);
     s.push_str("{\"flat\":[");
     for (i, v) in flat.iter().enumerate() {
         if i > 0 { s.push(','); }
         if v.is_finite() {
-            s.push_str(&format!("{:.3}", v));
+            // Six significant digits: fixed decimals would quantise
+            // small-valued maps (dark-field epsilon ~ 0.085 / cm).
+            let a = v.abs();
+            let digits = if a >= 1000.0 { 2 } else if a >= 1.0 { 4 } else { 7 };
+            let _ = write!(s, "{:.*}", digits, v);
         } else {
             s.push('0');
         }
@@ -2079,14 +2120,10 @@ pub fn validate() -> Vec<Anchor> {
         i.phantom = 1; i.mono = true; i.log10_i0 = 8.0; i.views = 360;
         i.grid = 96; i.method = 2; i.iterations = 5; i.prior = 0.3;
     });
-    let fbp_clean = sim_with(|i| {
-        i.phantom = 1; i.mono = true; i.log10_i0 = 8.0; i.views = 360;
-        i.grid = 96; i.method = 0;
-    });
-    out.push(anchor("TV/FBP RMSE, noiseless full view (projector mismatch)",
-                    tv_clean.rmse_hu / fbp_clean.rmse_hu.max(0.01),
-                    "< 1.45",
-                    tv_clean.rmse_hu < 1.45 * fbp_clean.rmse_hu));
+    // Absolute limits, not ratios to FBP: a ratio also moves when FBP
+    // itself gets better, which says nothing about TV or MBIR.
+    out.push(anchor("TV RMSE, noiseless full view (HU, projector mismatch)",
+                    tv_clean.rmse_hu, "< 80", tv_clean.rmse_hu < 80.0));
 
     // 19. Scatter shading + kernel correction; bowtie dose saving
     // at matched centre noise.
@@ -2240,14 +2277,8 @@ pub fn validate() -> Vec<Anchor> {
         i.phantom = 1; i.mono = true; i.log10_i0 = 8.0; i.views = 360;
         i.grid = 96; i.method = 3; i.iterations = 15; i.prior = 0.15;
     });
-    let fbp_clean96 = sim_with(|i| {
-        i.phantom = 1; i.mono = true; i.log10_i0 = 8.0; i.views = 360;
-        i.grid = 96; i.method = 0;
-    });
-    out.push(anchor("MBIR/FBP RMSE, noiseless full view",
-                    mbir_clean.rmse_hu / fbp_clean96.rmse_hu.max(0.01),
-                    "< 1.0",
-                    mbir_clean.rmse_hu < fbp_clean96.rmse_hu));
+    out.push(anchor("MBIR RMSE, noiseless full view (HU)",
+                    mbir_clean.rmse_hu, "< 50", mbir_clean.rmse_hu < 50.0));
     let mbir_low = sim_with(|i| {
         i.phantom = 1; i.grid = 96; i.log10_i0 = 4.3; i.views = 90;
         i.bhc = true; i.method = 3; i.iterations = 10; i.prior = 0.3;
@@ -2682,6 +2713,65 @@ pub fn validate() -> Vec<Anchor> {
     let d = Input { log10_i0: (2.0e5f64).log10(), views: 360, kvp: 120.0, ..Default::default() }
         .dose_mgy();
     out.push(anchor("dose at calibration point (mGy)", d, "40", (d - 40.0).abs() < 0.1));
+
+    // Quantitative accuracy and noise theory (v0.5.0). The disk is
+    // noiseless, mono and calibrated, so any offset is a formula error.
+    let quiet = |geometry: usize, range_deg: f64| sim_with(|i| {
+        i.phantom = 3; i.geometry = geometry; i.range_deg = range_deg;
+        i.mono = true; i.log10_i0 = 8.0; i.views = 360;
+    });
+    let worst_water = |o: &Output| [(0.0, -0.25), (0.0, 0.62), (0.62, 0.0),
+                                    (0.0, -0.62), (-0.62, 0.0)].iter()
+        .map(|&(x, y)| roi_stats(&o.recon_img, 128, x, y, 0.05).0.abs())
+        .fold(0.0, f64::max);
+    for (name, geometry, range) in [
+        ("water error, parallel, worst of 5 ROIs (HU)", 0, 360.0),
+        ("water error, fan 360 deg, worst of 5 ROIs (HU)", 1, 360.0),
+        ("water error, fan short scan 220 deg, worst of 5 ROIs (HU)", 1, 220.0),
+    ] {
+        let e = worst_water(&quiet(geometry, range));
+        out.push(anchor(name, e, "< 2", e < 2.0));
+    }
+    let mono_bhc = sim_with(|i| {
+        i.phantom = 3; i.mono = true; i.mono_kev = 100.0; i.bhc = true;
+        i.log10_i0 = 8.0;
+    });
+    let e = worst_water(&mono_bhc);
+    out.push(anchor("water error, mono 100 keV with BHC on (HU)", e, "< 2", e < 2.0));
+    // Predicted vs measured noise (pixel variance over seeds) across
+    // geometry, cutoff, filter and detector pitch; nothing is fitted.
+    let noise_ratio = |f: &dyn Fn(&mut Input)| -> f64 {
+        let runs: Vec<Output> = (0..8).map(|seed| sim_with(|i| {
+            i.phantom = 1; i.seed = 500 + seed; f(i);
+        })).collect();
+        let bg = phantom(1).background;
+        let var: f64 = runs.chunks(2).map(|p| {
+            let d: Vec<f64> = p[0].recon_img.iter().zip(&p[1].recon_img)
+                .map(|(a, b)| a - b).collect();
+            let (m, sd) = roi_stats(&d, runs[0].input.grid, bg.0, bg.1, bg.2);
+            0.5 * (m * m + sd * sd)
+        }).sum::<f64>() / 4.0;
+        runs[0].noise_theory_hu / var.sqrt()
+    };
+    let ratios = [
+        noise_ratio(&|i| i.geometry = 0),
+        noise_ratio(&|i| i.geometry = 1),
+        noise_ratio(&|i| i.cutoff = 0.5),
+        noise_ratio(&|i| { i.filter = 3; i.rays = 128; }),
+        noise_ratio(&|i| { i.range_deg = 220.0; i.bowtie = 0.7; }),
+    ];
+    let worst = ratios.iter().copied()
+        .max_by(|a, b| a.ln().abs().total_cmp(&b.ln().abs())).unwrap();
+    out.push(anchor("FBP noise theory / measured, worst of 5 protocols",
+                    worst, "1 +/- 0.2", (worst - 1.0).abs() < 0.2));
+    let pcd2 = sim_with(|i| { i.mode = 5; i.phantom = 5; i.pcd_bins = 2; });
+    out.push(anchor("PCD 2-bin iodine insert, volume constraint (mg/mL)",
+                    pcd2.aux[0], "18 +/- 20%", (pcd2.aux[0] - 18.0).abs() < 3.6));
+    let at_pitch = |p: f64| sim_with(|i| { i.mode = 3; i.views = 90; i.pitch = p; });
+    let (slow, fast) = (at_pitch(0.5), at_pitch(1.0));
+    let r = slow.dose_mgy / fast.dose_mgy;
+    out.push(anchor("helical dose pitch 0.5 / 1.0 (CTDIvol ~ 1/pitch)",
+                    r, "1.95..2.0", (1.95..2.0).contains(&r)));
 
     out
 }

@@ -12,7 +12,7 @@ fn all_anchors_pass() {
         .map(|a| a.name)
         .collect();
     assert!(failed.is_empty(), "failing anchors: {:?}", failed);
-    assert!(anchors.len() >= 90);
+    assert!(anchors.len() >= 109);
 }
 
 #[test]
@@ -241,4 +241,91 @@ fn longitudinal_tcm_stack_flat_extras() {
     assert_eq!(legacy.nz, 0);
     assert!(legacy.extra3.is_empty());
     assert_eq!(legacy.curve2.len(), 2 * 90);
+}
+
+#[test]
+fn fan_weights_of_conjugate_rays_sum_to_one() {
+    use std::f64::consts::PI;
+    let gamma_max = (1.0f64 / 3.0).asin();
+    for range_deg in [220.0f64, 250.0, 300.0, 345.0, 360.0] {
+        let range = range_deg.to_radians();
+        for k in 0..200 {
+            let beta = range * (k as f64 + 0.5) / 200.0;
+            for g in [-0.9, -0.4, 0.0, 0.3, 0.8] {
+                let gamma = g * gamma_max;
+                let w = ct::recon::fan_weight(range, beta, gamma);
+                // the same line seen from the other side
+                let conj = (beta + PI + 2.0 * gamma).rem_euclid(2.0 * PI);
+                let w2 = if conj <= range {
+                    ct::recon::fan_weight(range, conj, -gamma)
+                } else { 0.0 };
+                assert!((w + w2 - 1.0).abs() < 1e-9,
+                        "range {range_deg} beta {beta} gamma {gamma}: {w} + {w2}");
+            }
+        }
+    }
+}
+
+#[test]
+fn iterative_rmse_curve_ends_at_reported_rmse() {
+    for method in [1, 3] {
+        let out = simulate(&Input { method, grid: 64, views: 60, iterations: 6,
+                                    ..Default::default() });
+        assert!((out.rmse_curve[5] - out.rmse_hu).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn dose_counts_every_detector_ray() {
+    let coarse = Input { rays: 128, ..Default::default() };
+    let fine = Input { rays: 256, ..Default::default() };
+    assert!((fine.dose_mgy() / coarse.dose_mgy() - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn organ_sparing_acts_from_the_front_in_both_geometries() {
+    // The view whose current is cut most must have its source at +y.
+    for geometry in [0, 1] {
+        let inp = Input { geometry, organ_sparing: 1.0, views: 72,
+                          ..Default::default() };
+        let (ma, _) = ct::tcm_curve(&inp, &ct::phantom(1));
+        let v = (0..72).min_by(|a, b| ma[*a].total_cmp(&ma[*b])).unwrap();
+        let vg = ct::view_geometry(&inp, v);
+        let (o, d) = (vg.origins[36 * inp.rays / 72], vg.dirs[36 * inp.rays / 72]);
+        assert!(o.1 > 1.0 && d.1 < -0.9, "geometry {geometry}: source {o:?}");
+    }
+}
+
+#[test]
+fn dicom_tags_ascend_and_nested_sequences_are_skipped() {
+    let img = vec![0.0; 64];
+    let bytes = ct::dicom::write_dicom(&img, 8, 1, 40.0, 400.0, "t");
+    let long = ["OB", "OW", "SQ", "UN", "UT"];
+    let (mut pos, mut last) = (132usize, 0u32);
+    while pos < bytes.len() {
+        let u16_at = |p: usize| u16::from_le_bytes([bytes[p], bytes[p + 1]]) as u32;
+        let tag = u16_at(pos) << 16 | u16_at(pos + 2);
+        assert!(tag > last, "tag {tag:08X} after {last:08X}");
+        last = tag;
+        let vr = std::str::from_utf8(&bytes[pos + 4..pos + 6]).unwrap();
+        pos += if long.contains(&vr) {
+            12 + (u16_at(pos + 8) | u16_at(pos + 10) << 16) as usize
+        } else { 8 + u16_at(pos + 6) as usize };
+    }
+    // Insert SQ > item > SQ, all of undefined length, before group 0010.
+    let hex = |s: &str| (0..s.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+    let sq = |inner: &str| format!("080040115351{}{}{}{}", "0000FFFFFFFF",
+        "FEFF00E0FFFFFFFF", inner, "FEFF0DE000000000FEFFDDE000000000");
+    let nested = hex(&sq(&sq("")));
+    let at = bytes.windows(6).position(|w| w == b"\x10\x00\x10\x00PN").unwrap();
+    let mut with = bytes[..at].to_vec();
+    with.extend_from_slice(&nested);
+    with.extend_from_slice(&bytes[at..]);
+    let parsed = ct::dicom::read_dicom(&with).expect("nested sequences");
+    assert_eq!((parsed.rows, parsed.patient_name.as_str()), (8, "CT^LAB"));
+    // Truncation at any point is an error, never a panic.
+    for end in 0..with.len() {
+        assert!(ct::dicom::read_dicom(&with[..end]).is_err());
+    }
 }
