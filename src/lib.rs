@@ -1467,6 +1467,11 @@ pub fn simulate(raw: &Input) -> Output {
         return out;
     }
     if inp.mode != 0 {
+        // Settings a mode does not model must not change its dose:
+        // lowering the kVp was a free dose cut in perfusion.
+        let mut inp = inp;
+        if matches!(inp.mode, 2 | 4 | 6 | 10) { inp.bowtie = 0.0; }
+        if inp.mode == 4 { inp.kvp = 120.0; inp.mono = false; }
         return modes::simulate_mode(&inp);
     }
     let ph = phantom(inp.phantom);
@@ -1622,10 +1627,13 @@ pub fn build_output_rois(inp: &Input,
     }
     let streak = (sq / cnt.max(1) as f64).sqrt();
     // Cupping: inner minus outer soft-tissue ROI (beam hardening
-    // makes the centre read low).
+    // makes the centre read low). The true difference is subtracted,
+    // so real anatomy in either ROI does not count as cupping.
     let (cup_in_mean, _) = roi_stats(&recon_hu, n, cup_in.0, cup_in.1, cup_in.2);
     let (cup_out_mean, _) = roi_stats(&recon_hu, n, cup_out.0, cup_out.1, cup_out.2);
-    let cupping = cup_in_mean - cup_out_mean;
+    let (cup_in_true, _) = roi_stats(&truth_hu, n, cup_in.0, cup_in.1, cup_in.2);
+    let (cup_out_true, _) = roi_stats(&truth_hu, n, cup_out.0, cup_out.1, cup_out.2);
+    let cupping = (cup_in_mean - cup_in_true) - (cup_out_mean - cup_out_true);
     // Edge width from the centre-row profile: (p95-p5 of the step) /
     // max gradient, in mm. Crude but comparative across filters.
     let mid = n / 2;
@@ -1792,7 +1800,11 @@ pub fn flatten(out: &Output) -> Vec<f64> {
     }
     v.extend_from_slice(&out.phantom_img);
     v.extend_from_slice(&out.recon_img);
+    // Always views * rays, so readers can find what follows it; modes
+    // without a sinogram (perfusion) send zeros.
     v.extend_from_slice(&out.sinogram);
+    v.resize(64 + out.phantom_img.len() + out.recon_img.len()
+             + out.input.views * out.input.rays, 0.0);
     v.extend_from_slice(&out.profile_recon);
     v.extend_from_slice(&out.profile_true);
     v.extend_from_slice(&out.spectrum_e);
@@ -2712,8 +2724,8 @@ pub fn validate() -> Vec<Anchor> {
                         sum[12] / sum[11].max(0.01), "> 2",
                         sum[12] > 2.0 * sum[11]));
         out.push(anchor("longitudinal 0 = legacy angular TCM (pelvis saving)",
-                        tcm_pelvis.aux[2], "0.264 +/- 0.02",
-                        (tcm_pelvis.aux[2] - 0.264).abs() < 0.02));
+                        tcm_pelvis.aux[2], "0.222 +/- 0.02",
+                        (tcm_pelvis.aux[2] - 0.222).abs() < 0.02));
     }
 
     // 15. Dose calibration point.

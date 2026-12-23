@@ -310,6 +310,50 @@ pub fn fov_span(n: usize, y: f64) -> (usize, usize) {
 /// the water calibration the image was divided by. Returns 0 where
 /// the prediction does not apply (no ramp filter, no sinogram).
 pub fn fbp_noise_hu(inp: &Input, sino: &[f64], x: f64, y: f64, calib: f64) -> f64 {
+    1000.0 / calib * fbp_variance(inp, sino, x, y, |_, n| 1.0 / n).sqrt()
+}
+
+/// Expected FBP noise in a circular region for one tube-current curve
+/// (mean 1), in arbitrary units: only the ratio between two curves on
+/// the same `sino` (noise-free) is used. Unlike a noise measurement it
+/// does not depend on the seed, which matters behind metal, where a
+/// handful of photons decides the measured value.
+pub fn expected_noise(inp: &Input, sino: &[f64], ma: &[f64],
+                      roi: (f64, f64, f64)) -> f64 {
+    let mut sum = 0.0;
+    let mut count = 0.0;
+    for j in -3..=3 {
+        for i in -3..=3 {
+            let (u, v) = (i as f64 / 3.0, j as f64 / 3.0);
+            if u * u + v * v > 1.0 { continue; }
+            sum += fbp_variance(inp, sino, roi.0 + u * roi.2, roi.1 + v * roi.2,
+                                |view, n| log_count_variance(n * ma[view]));
+            count += 1.0;
+        }
+    }
+    (sum / count).sqrt()
+}
+
+/// Variance of ln(max(N, 0.5)) for a Poisson count N with this mean,
+/// the detector model of `acquire`; 1/mean when photons are plenty.
+fn log_count_variance(mean: f64) -> f64 {
+    if mean > 50.0 { return 1.0 / mean; }
+    let mut prob = (-mean).exp();
+    let (mut m1, mut m2) = (0.0, 0.0);
+    for k in 0..130 {
+        if k > 0 { prob *= mean / k as f64; }
+        let v = (k as f64).max(0.5).ln();
+        m1 += prob * v;
+        m2 += prob * v * v;
+    }
+    m2 - m1 * m1
+}
+
+/// Variance of the reconstructed mu (relative to MU_REF) at a point.
+/// `var_p(view, n)` is the variance of a reading that expects n photons
+/// at unit tube current.
+fn fbp_variance(inp: &Input, sino: &[f64], x: f64, y: f64,
+                var_p: impl Fn(usize, f64) -> f64) -> f64 {
     if inp.filter == 0 || sino.len() != inp.views * inp.rays { return 0.0; }
     let tau = iso_pitch(inp);
     let nu_c = matched_cutoff(inp, tau) * 0.5 / tau;
@@ -339,10 +383,10 @@ pub fn fbp_noise_hu(inp: &Input, sino: &[f64], x: f64, y: f64, calib: f64) -> f6
             .clamp(0.0, (inp.rays - 1) as f64) as usize;
         let u = vg.det[bin] / -vg.det[0]; // -1..1 across the detector
         let flux = inp.i0() * (1.0 - inp.bowtie * u * u);
-        let var_p = sino[view * inp.rays + bin].exp() / flux;
-        sum += w * w * var_p;
+        sum += w * w * var_p(view, flux * (-sino[view * inp.rays + bin]).exp());
     }
-    1000.0 * d_ang * (sum * tau * band).sqrt() / (UNIT_CM * MU_REF * calib)
+    let scale = d_ang / (UNIT_CM * MU_REF);
+    scale * scale * sum * tau * band
 }
 
 // --------------------------------------------------------------------- SART
@@ -616,6 +660,15 @@ pub fn mbir(inp: &Input, sino: &[f64], truth_hu: Option<&[f64]>,
             let wgt = weights[view * inp.rays + ray];
             let c_ray = a_scale * wgt * (a_scale * buf.len() as f64);
             ray_spread(curv, n, &buf, c_ray);
+        }
+    }
+    // Pixels at the rim of the field are crossed by almost no rays.
+    // Dividing the prior gradient by their tiny data curvature threw
+    // them to 15,000 HU, so the curvature gets a floor.
+    for curv in &mut subset_curv {
+        let floor = 0.1 * curv.iter().sum::<f64>() / (n * n) as f64;
+        for c in curv.iter_mut() {
+            if *c > 1e-12 { *c = c.max(floor); }
         }
     }
     let mut grad = vec![0.0; n * n];

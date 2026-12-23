@@ -27,6 +27,57 @@ fn flat_layout_size() {
     assert_eq!(flat[5] as usize, n);
 }
 
+/// The UI finds each block by the header sizes; perfusion used to leave
+/// out the sinogram, which shifted every later block.
+#[test]
+fn flat_layout_matches_header_in_every_mode() {
+    for mode in [0usize, 1, 2, 3, 4, 5, 6, 7, 9, 10] {
+        let out = simulate(&Input { mode, grid: 48, views: 60, rays: 96,
+                                    ..Input::default() });
+        let f = flatten(&out);
+        let (n, v, r) = (f[5] as usize, f[3] as usize, f[4] as usize);
+        let extras: f64 = f[39..43].iter().sum();
+        assert_eq!(f.len(), 64 + 2 * n * n + v * r + 2 * n + 18 + 64 + 50
+                   + extras as usize + 6, "mode {mode}");
+    }
+}
+
+/// Settings that a mode ignores must not lower its dose either.
+#[test]
+fn no_free_dose_cut_from_ignored_settings() {
+    for mode in [2usize, 4, 6, 10] {
+        let base = Input { mode, grid: 48, views: 60, rays: 96, ..Input::default() };
+        let a = simulate(&base);
+        let b = simulate(&Input { bowtie: 0.9, ..base.clone() });
+        assert_eq!(a.dose_mgy, b.dose_mgy, "bowtie, mode {mode}");
+        if mode == 4 {
+            let c = simulate(&Input { kvp: 80.0, ..base });
+            assert_eq!(a.dose_mgy, c.dose_mgy, "kVp, perfusion");
+        }
+    }
+}
+
+/// The TCM dose saving compares protocols, not noise realisations.
+#[test]
+fn tcm_saving_does_not_depend_on_seed() {
+    let run = |seed| simulate(&Input { mode: 7, phantom: 4, seed, tcm_strength: 0.8,
+                                       ..Input::default() }).aux[2];
+    assert!((run(1) - run(2)).abs() < 1e-6);
+}
+
+/// Nothing in the head phantom is denser than bone (about 1000 HU).
+#[test]
+fn no_method_produces_rim_spikes() {
+    for method in 0..5 {
+        for geometry in 0..2 {
+            let out = simulate(&Input { method, geometry, iterations: 5, prior: 0.2,
+                                        ..Input::default() });
+            assert!(out.recon_max_hu < 2000.0,
+                    "method {method} geometry {geometry}: {} HU", out.recon_max_hu);
+        }
+    }
+}
+
 #[test]
 fn deterministic_with_seed() {
     let a = simulate(&Input::default());

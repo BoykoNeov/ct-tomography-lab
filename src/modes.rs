@@ -1689,18 +1689,13 @@ fn photon_counting(inp: &Input) -> Output {
     if wsum.abs() > 1e-12 {
         for w in weights.iter_mut() { *w /= wsum; }
     }
-    // Rescale so the iodine component reads on the 65 keV mu_rel
-    // scale (combined water = 1, iodine component gain = 1).
-    let gain: f64 = (0..nb).map(|b| weights[b] * basis[b][1]).sum();
+    // The weights sum to 1 and every bin reads water = 1, air = 0, so
+    // the combination is a true HU image; iodine and bone read as at
+    // its effective energy, not at 65 keV.
     let mut combined_mu = vec![0.0; n * n];
     for b in 0..nb {
         for k in 0..n * n {
             combined_mu[k] += weights[b] * bin_mu[b][k];
-        }
-    }
-    if gain.abs() > 1e-9 {
-        for v in combined_mu.iter_mut() {
-            *v = 1.0 + (*v - 1.0) / gain;
         }
     }
     let cnr_of = |img_hu: &[f64]| -> f64 {
@@ -2069,13 +2064,25 @@ fn tcm_mode(inp: &Input) -> Output {
                                 ph.background.2);
         sd / std::f64::consts::SQRT_2
     };
-    let noise_tcm = noise_of(&mu_tcm, &mu_tcm2);
-    let noise_fixed = noise_of(&mu_fixed, &mu_fixed2);
-    let dose_saving = if noise_fixed > 0.01 {
-        1.0 - (noise_tcm / noise_fixed).powi(2)
+    let (ma_curve, p_centre) = tcm_curve(&tcm_inp, &ph);
+    // How the two protocols compare follows from the expected photon
+    // counts; the two measured noise values set the common level. The
+    // measured ratio alone swung by +/-60 % with the seed, because a
+    // few photons behind the metal hip decide it.
+    let quiet = Input { log10_i0: 14.0, ..fixed_inp.clone() };
+    let clean = acquire(&quiet, &ph).sino;
+    let expect_tcm = crate::recon::expected_noise(&fixed_inp, &clean, &ma_curve,
+                                                  ph.background);
+    let expect_fixed = crate::recon::expected_noise(
+        &fixed_inp, &clean, &vec![1.0; inp.views], ph.background);
+    let level = noise_of(&mu_tcm, &mu_tcm2).hypot(noise_of(&mu_fixed, &mu_fixed2))
+        / expect_tcm.hypot(expect_fixed).max(1e-12);
+    let noise_tcm = level * expect_tcm;
+    let noise_fixed = level * expect_fixed;
+    let dose_saving = if expect_fixed > 0.0 {
+        1.0 - (expect_tcm / expect_fixed).powi(2)
     } else { 0.0 };
 
-    let (ma_curve, p_centre) = tcm_curve(&tcm_inp, &ph);
     let ma_min = ma_curve.iter().cloned().fold(f64::INFINITY, f64::min);
     let ma_max = ma_curve.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
 
@@ -2639,11 +2646,9 @@ fn ray_rho_eps(ellipses: &[Ellipse], o: (f64, f64), d: (f64, f64),
 }
 
 fn phase_dark(raw_inp: &Input) -> Output {
-    // Parallel-beam model (as in cardiac mode): the lab's fan-beam
-    // FBP carries a ~+25 HU uniform-region quantitative bias, which
-    // would corrupt the density channel (+2.5% on muscle, measured);
-    // parallel FBP recovers cartilage density within ~2%. The
-    // geometry control is therefore ignored in this mode and the
+    // Parallel-beam model, as in cardiac mode: the differential phase
+    // is a derivative along the detector and integrates directly to
+    // parallel projections. The geometry setting is ignored and the
     // output header reports parallel.
     let mut owned = raw_inp.clone();
     owned.geometry = 0;
