@@ -11,7 +11,7 @@ use crate::{
     material_ratio, mu_water, phantom, pipeline_mu,
     rasterize, rasterize_ellipses, ray_path, roi_stats, scout_centre_p, spectrum,
     spectrum_model, tcm_curve, par_chunks_mut, water_calibration, Ellipse, Input, Output, Phantom, Rng,
-    FAN_D, GD_K_EDGE_KEV, MAT_BONE, MAT_FAT, MAT_GADOLINIUM, MAT_IODINE,
+    FAN_D, GD_K_EDGE_KEV, GD_PER_MGML, IODINE_PER_MGML, MAT_BONE, MAT_FAT, MAT_GADOLINIUM, MAT_IODINE,
     MAT_LUNG, MAT_METAL, MAT_SOFT, MU_REF, UNIT_CM,
 };
 use std::f64::consts::PI;
@@ -87,9 +87,8 @@ fn de_basis(kvp: f64) -> (f64, f64) {
     (a_num / t_sum / calib, b_num / t_sum / calib)
 }
 
-/// Iodine concentration scale: 1 mg/mL iodine = +25 HU at the 65 keV
-/// reference, so mg/mL = 1000 * i / 25 = 40 i.
-const MGML_PER_I: f64 = 40.0;
+/// Iodine concentration from its mu_rel component: mg/mL = 32.5 i.
+const MGML_PER_I: f64 = 1.0 / IODINE_PER_MGML;
 
 // ------------------------------------------------------------ dual-energy
 /// Two acquisitions (kvp_low / kvp_high) at half flux each — total
@@ -231,7 +230,7 @@ pub const PHANTOM3: &[Ell3] = &[
     e3(0.560, 0.700, 0.440, 0.0, 0.0, 0.0, 1.015, MAT_SOFT),  // white matter
     e3(0.085, 0.240, 0.180, 0.145, 0.040, 0.0, 0.985, MAT_SOFT),
     e3(0.085, 0.240, 0.180, -0.145, 0.040, 0.0, 0.985, MAT_SOFT),
-    e3b(0.090, 0.090, 0.090, 0.330, -0.260, 0.050, 1.105, MAT_IODINE, 1.03),
+    e3b(0.090, 0.090, 0.090, 0.330, -0.260, 0.050, 1.03 + 3.0 * IODINE_PER_MGML, MAT_IODINE, 1.03),
     e3(0.030, 0.030, 0.030, -0.360, 0.300, -0.100, 1.88, MAT_BONE),
     e3(0.070, 0.070, 0.070, -0.350, 0.350, 0.0, 1.35, MAT_SOFT),   // sphere z=0
     e3(0.070, 0.070, 0.070, -0.350, 0.350, 0.350, 1.35, MAT_SOFT), // sphere z=.35
@@ -1670,7 +1669,7 @@ fn photon_counting(inp: &Input) -> Output {
     for k in 0..n * n {
         let comp = |m: usize| (0..nb).map(|b| pinv[m][b] * bin_mu[b][k]).sum::<f64>();
         iodine[k] = MGML_PER_I * comp(1);
-        gadolinium[k] = MGML_PER_I * comp(2);
+        gadolinium[k] = comp(2) / GD_PER_MGML;
     }
 
     // --- CNR-optimal bin weighting vs energy-integrating detector.

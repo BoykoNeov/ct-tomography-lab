@@ -20,6 +20,7 @@
 //!   calibration, noise ~ 1/sqrt(dose), cupping/MAR/motion/sparse-view
 //!   artifact magnitudes. See `validate()`.
 
+pub mod nist;
 pub mod campaign;
 pub mod cnn;
 pub mod dicom;
@@ -42,7 +43,7 @@ pub const UNIT_CM: f64 = 12.5;
 /// mu_rel and HU are defined against this; monoenergetic mode runs at
 /// 65 keV, and polychromatic reconstructions get a water-calibration
 /// factor (as real scanners do) so water reads ~0 HU at any kVp.
-pub const MU_REF: f64 = 0.1995;
+pub const MU_REF: f64 = 0.1987;
 /// Fan-beam source-to-isocentre distance, in phantom units (37.5 cm).
 pub const FAN_D: f64 = 3.0;
 
@@ -55,53 +56,36 @@ pub const MAT_FAT: usize = 4;
 pub const MAT_IODINE: usize = 5;
 pub const MAT_GADOLINIUM: usize = 6;
 pub const N_MAT: usize = 7;
-/// Gadolinium K-absorption edge, keV (iodine's is 33.2 keV, below the
-/// filtered spectrum, which is why iodine has no usable edge in CT
-/// while gadolinium/gold do).
-pub const GD_K_EDGE_KEV: f64 = 50.2;
+/// Gadolinium K-absorption edge, keV (iodine's is 33.2 keV, where few
+/// photons get through the patient, which is why iodine has no usable
+/// edge in CT while gadolinium/gold do).
+pub const GD_K_EDGE_KEV: f64 = 50.2391;
+/// mu_rel added by 1 mg/mL of contrast agent at 65 keV, from the NIST
+/// tables: iodine +31 HU, gadolinium +48 HU.
+pub const IODINE_PER_MGML: f64 = 0.03079;
+pub const GD_PER_MGML: f64 = 0.04806;
+/// mu_rel of solid titanium at 65 keV.
+pub const TITANIUM_MU_REL: f64 = 14.49;
 
-/// mu_water(E) in cm^-1, interpolated from standard tables.
+/// mu_water(E) in cm^-1.
 pub fn mu_water(e_kev: f64) -> f64 {
-    const T: [(f64, f64); 10] = [
-        (30.0, 0.376), (40.0, 0.268), (50.0, 0.227), (60.0, 0.206),
-        (70.0, 0.193), (80.0, 0.184), (90.0, 0.176), (100.0, 0.171),
-        (120.0, 0.161), (140.0, 0.154),
-    ];
-    if e_kev <= T[0].0 { return T[0].1; }
-    for w in T.windows(2) {
-        if e_kev <= w[1].0 {
-            let f = (e_kev - w[0].0) / (w[1].0 - w[0].0);
-            return w[0].1 + f * (w[1].1 - w[0].1);
-        }
-    }
-    T[T.len() - 1].1
+    MU_REF * material_ratio(MAT_SOFT, e_kev)
 }
 
-/// Spectral shape of a material: mu_mat(E) / mu_mat(65 keV).
-/// Photoelectric absorption (~E^-3, high-Z) makes bone/metal/iodine
-/// much more energy-dependent than water — that is beam hardening.
+/// Spectral shape of a material: mu_mat(E) / mu_mat(65 keV), from the
+/// NIST tables. Photoelectric absorption (~E^-3, high-Z) makes
+/// bone/metal/iodine much more energy-dependent than water — that is
+/// beam hardening. Soft tissue and lung use water's shape.
 pub fn material_ratio(mat: usize, e_kev: f64) -> f64 {
-    let wr = mu_water(e_kev) / MU_REF;
-    let x = 65.0 / e_kev;
-    match mat {
-        MAT_BONE => 0.50 * x.powf(2.0) + 0.50 * wr,
-        MAT_METAL => 0.75 * x.powf(2.0) + 0.25 * wr,
-        MAT_IODINE => 0.85 * x.powf(2.4) + 0.15 * wr, // iodine component
-        MAT_GADOLINIUM => {
-            // Iodine-like photoelectric fall-off, but with the K-edge
-            // jump at 50.2 keV: just below the edge the K shell cannot
-            // be ionised and attenuation collapses to ~1/3 of the
-            // extrapolated curve (jump ratio ~3 in this model; real
-            // Gd mass-attenuation jump is larger, ~5). Logistic
-            // transition width 0.8 keV. Normalised so ratio(65)=~1
-            // (65 keV is above the edge).
-            let shape = 0.85 * x.powf(2.4) + 0.15 * wr;
-            let jump = 0.32 + 0.68 / (1.0 + (-(e_kev - GD_K_EDGE_KEV) / 0.8).exp());
-            shape * jump
-        }
-        MAT_FAT => 0.15 * x.powf(1.8) + 0.85 * wr,
-        _ => wr, // soft tissue, lung: water-like shape
-    }
+    let table = match mat {
+        MAT_BONE => nist::BONE,
+        MAT_METAL => nist::TITANIUM,
+        MAT_FAT => nist::ADIPOSE,
+        MAT_IODINE => nist::IODINE,
+        MAT_GADOLINIUM => nist::GADOLINIUM,
+        _ => nist::WATER,
+    };
+    nist::mass_attenuation(table, e_kev) / nist::mass_attenuation(table, 65.0)
 }
 
 /// Polychromatic spectrum: 9 energy bins, Kramers bremsstrahlung shape
@@ -236,7 +220,7 @@ const HEAD: &[Ellipse] = &[
     el(0.560, 0.700, 0.0, -0.02, 0.0, 1.015, MAT_SOFT),    // white matter
     el(0.085, 0.240, 0.145, 0.040, -12.0, 0.985, MAT_SOFT), // ventricle R
     el(0.085, 0.240, -0.145, 0.040, 12.0, 0.985, MAT_SOFT), // ventricle L
-    elb(0.090, 0.090, 0.330, -0.260, 0.0, 1.105, MAT_IODINE, 1.03), // enhancing tumour
+    elb(0.090, 0.090, 0.330, -0.260, 0.0, 1.03 + 3.0 * IODINE_PER_MGML, MAT_IODINE, 1.03), // enhancing tumour, 3 mg/mL
     el(0.030, 0.030, -0.360, 0.300, 0.0, 1.88, MAT_BONE),  // calcification
     el(0.170, 0.095, 0.0, -0.640, 0.0, 0.03, MAT_LUNG),    // frontal sinus (air)
     el(0.055, 0.055, 0.300, -0.700, 0.0, 0.48, MAT_LUNG),  // mastoid air
@@ -264,7 +248,7 @@ const THORAX: &[Ellipse] = &[
 const CALIBRATION: &[Ellipse] = &[
     el(0.780, 0.780, 0.0, 0.0, 0.0, 1.00, MAT_SOFT),       // water disk
     el(0.110, 0.110, 0.450, 0.0, 0.0, 2.20, MAT_BONE),     // bone insert +1200 HU
-    elb(0.110, 0.110, 0.225, 0.390, 0.0, 1.45, MAT_IODINE, 1.00), // iodine +450
+    elb(0.110, 0.110, 0.225, 0.390, 0.0, 1.0 + 18.0 * IODINE_PER_MGML, MAT_IODINE, 1.00), // iodine 18 mg/mL, +554
     el(0.110, 0.110, -0.225, 0.390, 0.0, 1.05, MAT_SOFT),  // low contrast +50
     el(0.110, 0.110, -0.450, 0.0, 0.0, 0.92, MAT_FAT),     // fat -80
     el(0.110, 0.110, -0.225, -0.390, 0.0, 0.25, MAT_LUNG), // lung -750
@@ -281,19 +265,19 @@ const PELVIS_METAL: &[Ellipse] = &[
     el(0.210, 0.170, 0.0, 0.260, 0.0, 0.98, MAT_SOFT),     // bladder
     el(0.110, 0.090, 0.0, -0.240, 0.0, 0.08, MAT_LUNG),    // rectum (gas)
     el(0.125, 0.125, -0.480, 0.020, 0.0, 1.90, MAT_BONE),  // femoral head L (bone)
-    el(0.130, 0.130, 0.480, 0.020, 0.0, 10.00, MAT_METAL), // hip prosthesis head
-    el(0.052, 0.230, 0.560, -0.260, 14.0, 10.00, MAT_METAL), // prosthesis stem
+    el(0.130, 0.130, 0.480, 0.020, 0.0, TITANIUM_MU_REL, MAT_METAL), // hip prosthesis head
+    el(0.052, 0.230, 0.560, -0.260, 14.0, TITANIUM_MU_REL, MAT_METAL), // prosthesis stem
     el(0.070, 0.070, 0.170, 0.300, 0.0, 1.065, MAT_SOFT),  // lesion near metal
 ];
 
 /// Spectral phantom for photon-counting / K-edge imaging: matched
-/// iodine and gadolinium inserts (both 18 mg/mL on the lab's scale:
-/// component 0.45 mu_rel at 65 keV), a bone insert (the classic
+/// iodine and gadolinium inserts (both 18 mg/mL: +554 and +865 HU at
+/// 65 keV), a bone insert (the classic
 /// confounder), a low-contrast soft insert, in a water disk.
 const SPECTRAL: &[Ellipse] = &[
     el(0.780, 0.780, 0.0, 0.0, 0.0, 1.00, MAT_SOFT),       // water disk
-    elb(0.110, 0.110, 0.300, 0.300, 0.0, 1.45, MAT_IODINE, 1.00), // iodine 18 mg/mL
-    elb(0.110, 0.110, -0.300, 0.300, 0.0, 1.45, MAT_GADOLINIUM, 1.00), // gadolinium 18 mg/mL
+    elb(0.110, 0.110, 0.300, 0.300, 0.0, 1.0 + 18.0 * IODINE_PER_MGML, MAT_IODINE, 1.00), // iodine 18 mg/mL
+    elb(0.110, 0.110, -0.300, 0.300, 0.0, 1.0 + 18.0 * GD_PER_MGML, MAT_GADOLINIUM, 1.00), // gadolinium 18 mg/mL
     el(0.110, 0.110, -0.420, -0.280, 0.0, 2.20, MAT_BONE), // bone insert
     el(0.110, 0.110, 0.420, -0.280, 0.0, 1.05, MAT_SOFT),  // low contrast +50
     el(0.140, 0.140, 0.0, -0.050, 0.0, 1.03, MAT_SOFT),    // centre +30
@@ -2052,7 +2036,7 @@ pub fn validate() -> Vec<Anchor> {
 
     // 16. Dual-energy: iodine quantification, VMI accuracy, noise
     // amplification. (Iodine-map CNR does NOT beat single-energy CNR
-    // at split dose in this model — decomposition noise ~2.4x; the
+    // at split dose in this model — decomposition noise ~1.8x; the
     // win is quantification and VMI contrast. See docs/MODEL.md.)
     let de_disk = sim_with(|i| {
         i.mode = 1; i.phantom = 3; i.log10_i0 = 8.0; i.views = 270;
@@ -2546,12 +2530,10 @@ pub fn validate() -> Vec<Anchor> {
     // where FBP is inconsistent, out-of-distribution failure on
     // metal (never in training), determinism, weights provenance.
     // Measured (head, I0=10^4.3, 180 views, grid 128): FBP RMSE
-    // 65.8 / noise 45.6 HU; PnP x3 RMSE 41.3 / noise 6.1; MBIR
-    // x10 RMSE 66.2 (53.2 with BHC — still above PnP). Limited
-    // angle 120 deg: PnP x1 462 -> x4 352 HU. Pelvis metal ROI
-    // 5454 HU (FBP) -> 1514 (PnP x1, input clamp + never trained
-    // on metal); near-metal lesion contrast with MAR+BHC
-    // 35 HU (FBP) -> 17 HU (PnP x4) even as CNR rises on noise.
+    // 74.0 / noise 45.6 HU; PnP x3 RMSE 35.3 / noise 4.2; MBIR
+    // x10 RMSE 65.4. The pelvis metal ROI keeps a quarter of its
+    // FBP value (input clamp + never trained on metal), and the
+    // near-metal lesion disappears with MAR+BHC.
     {
         let pnp_low = sim_with(|i| {
             i.phantom = 1; i.log10_i0 = 4.3; i.method = 4;
@@ -2608,7 +2590,7 @@ pub fn validate() -> Vec<Anchor> {
                         "< 0.45 (never trained on metal)",
                         metal_pnp < 0.45 * metal_fbp));
         // Even with MAR reinserting the metal, the near-metal
-        // lesion (unseen configuration) loses half its contrast.
+        // lesion (unseen configuration) loses its contrast.
         let mar_fbp = sim_with(|i| {
             i.phantom = 4; i.method = 0; i.mar = true; i.bhc = true;
         });
@@ -2619,7 +2601,7 @@ pub fn validate() -> Vec<Anchor> {
         let contrast = |o: &Output| o.lesion_mean_hu - o.background_mean_hu;
         out.push(anchor("OOD near-metal lesion contrast, PnP/FBP (MAR+BHC)",
                         contrast(&mar_pnp) / contrast(&mar_fbp).max(0.01),
-                        "< 0.7 (contrast erased, CNR still rises)",
+                        "< 0.7 (contrast erased)",
                         contrast(&mar_pnp) < 0.7 * contrast(&mar_fbp)));
         // Deterministic inference + trained-weights provenance.
         let probe_mu: Vec<f64> = (0..48 * 48)
@@ -2689,12 +2671,12 @@ pub fn validate() -> Vec<Anchor> {
     // head->pelvis, angular 0.4 / longitudinal 0.5, grid 64,
     // 120 views, 128 rays). Measured: mean slice noise fixed /
     // angular-only / full saving 1.4% / 2.8% at matched mean
-    // noise, noise CV(z) 0.268 fixed -> 0.128 full, mA(z)
-    // 0.44..1.39 (scout S(z) 1.99 neck .. 4.22 pelvis), organ
+    // noise, noise CV(z) 0.270 fixed -> 0.128 full, mA(z)
+    // 0.44..1.40 (scout S(z) 1.99 neck .. 4.22 pelvis), organ
     // proxies full/fixed lens 0.365/0.363, thyroid 0.237/0.363,
     // breast 0.312/0.363; sparing 1.0 cuts the mean organ proxy
     // to ~0.80x at matched noise. Longitudinal 0 is the legacy
-    // single-slice path exactly (pelvis saving 0.264, section 25).
+    // single-slice path exactly (pelvis saving 0.331, section 25).
     {
         let stack = sim_with(|i| {
             i.mode = 7; i.tcm_strength = 0.4; i.tcm_longitudinal = 0.5;
@@ -2729,8 +2711,8 @@ pub fn validate() -> Vec<Anchor> {
                         sum[12] / sum[11].max(0.01), "> 2",
                         sum[12] > 2.0 * sum[11]));
         out.push(anchor("longitudinal 0 = legacy angular TCM (pelvis saving)",
-                        tcm_pelvis.aux[2], "0.222 +/- 0.02",
-                        (tcm_pelvis.aux[2] - 0.222).abs() < 0.02));
+                        tcm_pelvis.aux[2], "0.331 +/- 0.02",
+                        (tcm_pelvis.aux[2] - 0.331).abs() < 0.02));
     }
 
     // 15. Dose calibration point.

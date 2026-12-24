@@ -329,5 +329,22 @@
   in the sinogram; snapshots compare two scans; the WASM core runs in a
   worker. Controls a mode ignores are greyed. This replaces the page
   layout of D39.
+- **D46. NIST attenuation data.** The hand-shaped curves are replaced by
+  the NIST tables (Hubbell and Seltzer). The old ones were 21% low for
+  bone at 35 keV and 67% high for iodine at 125 keV, and gave fat a
+  stronger energy dependence than water; it is weaker. Tables are
+  embedded, so builds stay offline and free of crates.
+- **D47. Contrast is defined by concentration.** 1 mg/mL used to be
+  +25 HU for both agents; at 65 keV NIST gives 30.8 (iodine) and 48.1
+  (gadolinium). The 18 and 3 mg/mL inserts keep their concentration and
+  change HU. Structures without a stated concentration keep their HU.
+- **D48. The metal hip is solid titanium,** μ_rel 14.49 instead of 10,
+  which matched no solid implant metal. Streaks are about a third
+  stronger. The metal case's reference protocol now uses the cosine
+  filter to reach CNR 1.4; no campaign or challenge gate changed.
+- **D49. Denoiser retrained on the new physics,** so `ct train` still
+  reproduces the shipped weights. Quality is a wash over 8 protocols ×
+  4 seeds: thorax and calibration disk 3–10% better, head and pelvis
+  1–4% worse.
 - **Left as they are:** nine spectrum bins, and perfusion frame noise
   from a simplified formula. Both are approximations, not errors.

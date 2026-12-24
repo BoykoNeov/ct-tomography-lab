@@ -140,7 +140,7 @@ ct validate        # 110 validation anchors
 closed-form ellipse Radon transform (<1e-9), HU calibration, fan vs
 parallel FBP, Parker short-scan, noise ∝ 1/√dose, cupping + BHC,
 metal streaks + MAR, SART vs FBP at low dose, dual-energy iodine
-recovery (16.4 vs 18 mg/mL insert) and noise amplification vs error
+recovery (15.5 vs 18 mg/mL insert) and noise amplification vs error
 propagation, FDK centre-plane exactness vs off-plane HU drop, TV
 beating SART-blur at 45 views with sharper edges, scatter shading and
 kernel correction, bowtie dose factor, helical SSP broadening /
@@ -153,7 +153,7 @@ and organ sparing, longitudinal-TCM full-vs-angular saving, slice-
 noise uniformity, organ-proxy sparing at matched noise, mean-mA
 renormalisation and legacy single-slice regression, motion-amplitude estimation and RMSE recovery,
 DICOM round-trip / transfer-syntax rejection, phase/dark-field
-cartilage CNR advantage (~13×), electron-density and dark-field ε
+cartilage CNR advantage (~12×), electron-density and dark-field ε
 recovery, emphysema dark-field collapse at fixed lung HU,
 visibility noise scaling, learned-PnP RMSE/noise gain over FBP and
 MBIR at low dose, data-consistency rounds at limited angle,

@@ -328,7 +328,7 @@ pub fn reference_input(case_id: usize) -> Input {
         1 => { inp.log10_i0 = 4.9; }
         2 => { inp.log10_i0 = 5.3; inp.views = 360;
                inp.gate_phase = 0.75; inp.gate_width = 0.15; }
-        3 => { inp.log10_i0 = 5.0; inp.kvp = 140.0;
+        3 => { inp.log10_i0 = 5.0; inp.kvp = 140.0; inp.filter = 4;
                inp.mar = true; inp.bhc = true; }
         4 => { inp.log10_i0 = 5.0; inp.mocomp = true; }
         5 => { inp.log10_i0 = 4.9; inp.filter = 3; inp.cutoff = 0.7;

@@ -1,7 +1,7 @@
 # CT Tomography Lab — model
 
 Figures marked *measured* that `ct validate` also checks are current for
-v0.5.0. A few spot measurements (4D and cardiac details, the longitudinal
+the current source. A few spot measurements (4D and cardiac details, the longitudinal
 TCM table) date from v0.4.
 
 ## Geometry and units
@@ -9,7 +9,7 @@ TCM table) date from v0.4.
 Phantom coordinates live in the unit disk; 1 unit = 12.5 cm, so the
 field of view is 25 cm (head / small body section). μ_rel is attenuation
 relative to water at the 65 keV reference energy
-(μ_water(65 keV) = 0.1995 cm⁻¹); HU = 1000·(μ_rel − 1).
+(μ_water(65 keV) = 0.1987 cm⁻¹); HU = 1000·(μ_rel − 1).
 Fan-beam source–isocentre distance D = 3 units (37.5 cm), equiangular
 detector arc, half fan angle ≈ 19.5°.
 
@@ -24,10 +24,12 @@ iodine/low-contrast/fat/lung/air inserts), pelvis with metal hip
 prosthesis, and a spectral disk with matched 18 mg/mL iodine and
 gadolinium inserts plus bone and low-contrast inserts.
 
-Gadolinium is a seventh material with a modelled K edge at 50.2 keV:
-an iodine-like photoelectric curve multiplied by a smooth jump factor
-that falls to 0.32 below the edge (about a 3× jump; the real mass-
-attenuation jump is larger, roughly 5×). Diluted contrast: an iodine
+Gadolinium is a seventh material; its K edge at 50.24 keV raises
+attenuation 4.9×. The metal hip is solid titanium (μ_rel 14.49 at
+65 keV). Contrast inserts are defined by concentration: at 65 keV
+1 mg/mL adds 30.8 HU for iodine and 48.1 HU for gadolinium, so the
+18 mg/mL inserts are +554 and +865 HU and the 3 mg/mL head tumour is
++92 HU above brain. Diluted contrast: an iodine
 or gadolinium ellipse carries a soft-tissue `base`
 component; spectrally μ(E)/μ_ref = base·ratio_soft(E) +
 (μ_rel − base)·ratio_iodine(E). An enhancing tumour is brain plus a
@@ -46,8 +48,12 @@ validation anchor for the ray tracer (agreement < 1e-9).
 Spectrum: 9 energy bins (35–125 keV), Kramers energy fluence
 w(E) ∝ E·(kVp−E) with aluminium filtration suppressing the soft end;
 mean energy ≈ 71 keV at 120 kVp. Materials have spectral shapes
-ratio_mat(E) = μ_mat(E)/μ_mat(65 keV): water-like for soft tissue/lung,
-stronger photoelectric fall-off for bone, metal, iodine. Transmission
+ratio_mat(E) = μ_mat(E)/μ_mat(65 keV) from the NIST mass attenuation
+tables of Hubbell and Seltzer (SRD 126, `src/nist.rs`): cortical bone
+and adipose tissue (ICRU-44), titanium, iodine, gadolinium, and water,
+which soft tissue and lung also use. Cubic log-log interpolation between
+the table energies, never across a K edge, agrees with the independent
+xraylib library to 0.25% (titanium above 100 keV: 0.4%). Transmission
 T = Σ_E w_E exp(−Σ_mat μ_ref·ratio_mat(E)·path_mat); p = −ln T.
 Beam hardening (cupping, dark bands, metal streaks) emerges from this,
 it is not painted on. Monoenergetic mode runs at 65 keV by default (`mono_kev` adjustable;
@@ -132,7 +138,7 @@ SART data-consistency step (λ=0.5) followed by 25 TV gradient-descent
 substeps (isotropic TV, Huber eps 0.005 μ_rel). Total TV step per
 iteration = prior × max(RMS change from the data step, 0.008 μ_rel
 floor) — the floor stops TV switching off as the data step converges.
-Measured by the anchors: thorax 45 views TV/SART-blur RMSE 0.82 and
+Measured by the anchors: thorax 45 views TV/SART-blur RMSE 0.84 and
 edge width 0.80; head 45 views + BHC streak 0.45× FBP. At full
 data/noiseless, TV RMSE is 72.6 HU, about twice FBP (bilinear projector
 mismatch);
@@ -148,10 +154,10 @@ Charbonnier/Huber-like edge-preserving prior (gradient epsilon
 subsets, a diagonal surrogate preconditioner whose curvature has a floor (rim
 pixels that few rays cross used to run away to 15,000 HU), and FBP
 initialisation.
-Measured: monoenergetic noiseless head, MBIR RMSE 46.0 HU; low-dose
-90-view BHC head (I₀=10^4.3), MBIR 62.6 HU (prior 0.3, 10 iterations)
-vs FBP 84.4 and TV 95.2. At the default polychromatic dose it gives
-60.2 vs 68.4 HU for FBP, with lower noise and higher CNR.
+Measured: monoenergetic noiseless head, MBIR RMSE 45.9 HU; low-dose
+90-view BHC head (I₀=10^4.3), MBIR 61.5 HU (prior 0.3, 10 iterations)
+vs FBP 83.3 and TV 95.7. At the default polychromatic dose it gives
+55.4 vs 63.0 HU for FBP, with lower noise and higher CNR.
 BHC precorrection remains the spectrum-mismatch fix.
 
 **Learned plug-and-play denoiser (method 4):** a tiny residual CNN
@@ -179,9 +185,9 @@ phantom HU, so the net learns denoise + mild deblur toward truth.
 Shipped run (seed 12345): 192 train + 32 held-out val pairs,
 16 epochs × 1024 patches (48×48 in → 40×40 out, dihedral
 augmentation, batch 8, Adam lr 2·10⁻³ cosine), 16,384 patch
-samples; 170 s in total on four cores. Final train loss 0.00522, val loss
-0.00607 (MSE in (HU/500)²); held-out val RMSE FBP 77.4 → denoised
-38.9 HU (post-processing only).
+samples; 135 s in total on four cores. Final train loss 0.00490, val loss
+0.00579 (MSE in (HU/500)²); held-out val RMSE FBP 72.8 → denoised
+38.0 HU (post-processing only).
 Reconstruction alternates denoise and data consistency
 (plug-and-play): x ← x + α_r(CNN(x) − x) with α = clamp(prior/0.3)
 (prior slider = strength, 0.3 = full) decaying ×0.35 per round,
@@ -193,16 +199,16 @@ one sweep and undo the denoiser, and the net is not idempotent
 (applied to a clean image it keeps shrinking contrast — constant
 strength took head low-dose RMSE 37→59 HU over 4 rounds, lesion
 57→20 HU), hence the simultaneous step + strength decay.
-Measured (head, I₀=10^4.3, 180 views, grid 128): FBP RMSE 78.6 /
-noise 45.2 HU; PnP ×1 (post-denoise) 36.7 / 5.7; PnP ×3 35.3 / 4.0;
-MBIR ×10 matched 67.5. Extra rounds buy consistency where FBP is
+Measured (head, I₀=10^4.3, 180 views, grid 128): FBP RMSE 74.0 /
+noise 45.6 HU; PnP ×1 (post-denoise) 36.7 / 6.6; PnP ×3 35.3 / 4.2;
+MBIR ×10 65.4. Extra rounds buy consistency where FBP is
 inconsistent: limited-angle 120° RMSE falls to 0.75× from ×1 to ×4.
 Lesion contrast is the price even in-distribution: head tumour contrast
-71 HU (FBP) → 49 (×1) → 40 (×3) while CNR rises on noise collapse —
+80 HU (FBP) → 62 (×1) → 54 (×3) while CNR rises on noise collapse —
 check contrast, not just CNR. Out-of-distribution failure, quantified:
-the pelvis metal hip (never trained, input-clamped) keeps only 0.29× of
-its FBP HU, partly erased toward bone; with MAR+BHC RMSE improves
-107.3→96.5, but the near-metal lesion contrast falls to 0.55×. Iodine structures, motion, scatter
+the pelvis metal hip (never trained, input-clamped) keeps only 0.25× of
+its FBP HU, partly erased toward bone; with MAR+BHC the
+near-metal lesion, already faint in FBP, disappears completely. Iodine structures, motion, scatter
 and sparse-view streak geometry beyond the training views set
 are likewise unseen. The 6-round cap bounds the run time. Method 4
 applies wherever `pipeline_mu` runs (standard mode, TCM and
@@ -220,8 +226,8 @@ subtracted instead; two estimation/correction passes are used. Rows
 are resampled p_corr(s)=p_meas(s+δ) before MAR/BHC/reconstruction.
 Measured on the head phantom: parallel monoenergetic breathing
 4 mm RMSE 143.6 → 42.5 HU (v0.4); fan polychromatic breathing
-182 → 102 HU with estimated amplitude 3.11 mm; fan drift 5 mm falls to
-0.77×. A sudden 5 mm jump is the documented failure case: the
+181 → 98 HU with estimated amplitude 3.10 mm; fan drift 5 mm falls to
+0.75×. A sudden 5 mm jump is the documented failure case: the
 preliminary double image misleads the fan estimator and RMSE worsens
 (197.7 → 236.4 HU in v0.4). The restless-patient challenge was
 therefore recalibrated from RMSE ≤175 to ≤120 HU, making compensation
@@ -232,7 +238,7 @@ Gaussian kernel σ = rays/10 elements, added to primary transmission
 before Poisson noise. SPR at head centre ≈ 2·frac. Correction is
 fixed-point kernel subtraction T ← T_meas − frac·conv(T(1−T)) (3
 iterations), as in clinical kernel scatter correction. Measured
-(disk, frac 0.3): RMSE 4.1× no-scatter, centre HU drop 41 HU;
+(disk, frac 0.3): RMSE 4.1× no-scatter, centre HU drop 40 HU;
 corrected RMSE 1.00×.
 
 **Bowtie:** per-ray fluence I₀(u) = I₀(1 − b·u²), u = normalised
@@ -260,14 +266,14 @@ reinserted afterwards, as in clinical MAR. MAR runs before BHC.
 each (dose split), FBP each, image-domain two-material decomposition.
 Basis coefficients are calibrated from the spectrum transmitted
 through 12 cm water: m = a·w + b·i per kVp for water/iodine
-components (w, i) in μ_rel at 65 keV. Iodine map = 40·i mg/mL
-(1 mg/mL ≙ +25 HU at 65 keV); water map = 1000(w−1) HU; VMI(E) =
+components (w, i) in μ_rel at 65 keV. Iodine map = 32.5·i mg/mL
+(1 mg/mL ≙ +30.8 HU at 65 keV); water map = 1000(w−1) HU; VMI(E) =
 1000[(w−1) + i·R(E)], R = ratio_iodine(E)/ratio_water(E). Metrics are
-computed on the VMI. Measured: iodine insert 16.4/18 mg/mL noiseless, tumour 2.83/3.0 mg/mL
-at default dose, VMI70 lesion within 9 HU of a true monoenergetic
+computed on the VMI. Measured: iodine insert 15.5/18 mg/mL noiseless, tumour 2.59/3.0 mg/mL
+at default dose, VMI70 lesion within 16 HU of a true monoenergetic
 70 keV scan, decomposition noise amplification 0.94× of the error-
-propagation theory. The iodine-map CNR (0.7) does not beat the
-single-energy CNR (about 4) at split dose — quantification and VMI
+propagation theory. The iodine-map CNR (1.7) does not beat the
+single-energy CNR (about 5) at split dose — quantification and VMI
 contrast are the win. Bone is not a basis material and leaks
 into the iodine map (skull/calcification bright), as in real
 two-material DE without bone suppression. BHC is forced off in DE
@@ -323,7 +329,7 @@ the gadolinium K edge. Exact material paths give per-bin expected
 counts and Poisson samples; each bin is FBP-reconstructed. Water /
 iodine / gadolinium basis coefficients are calibrated on the spectrum
 transmitted through 12 cm water, then least-squares decomposition
-gives iodine and gadolinium maps in mg/mL (40× the μ_rel component).
+gives iodine and gadolinium maps in mg/mL (32.5× and 20.8× the μ_rel components).
 The main image can be a CNR-optimal bin combination with weights w_b ∝ contrast_b/σ_b², normalised so water and air read 0 and
 −1000 HU; an
 energy-integrating reconstruction at the same incident fluence/dose
@@ -332,13 +338,13 @@ each bin's expected counts one bin lower (events below the lowest
 threshold are lost) and is deliberately uncorrected. Pileup applies
 a uniform count-loss factor 1/(1+pileup·T_photon), also uncorrected;
 the spectral distortion from two photons recorded as one higher-energy
-event is not modelled. Measured at default dose on the spectral phantom: iodine 16.1/18 and
-gadolinium 17.8/18 mg/mL; Gd cross-talk at the iodine insert 1.70 mg/mL
-and iodine cross-talk at the Gd insert 0.05 mg/mL. On the head phantom,
-optimal-weighting CNR is 1.17× EID. Charge sharing 0.3 cuts the iodine
-recovery to 0.48×. With only 2 bins, three-material decomposition is
+event is not modelled. Measured at default dose on the spectral phantom: iodine 16.5/18 and
+gadolinium 17.9/18 mg/mL; Gd cross-talk at the iodine insert 0.75 mg/mL
+and iodine cross-talk at the Gd insert −0.45 mg/mL. On the head phantom,
+optimal-weighting CNR is 1.29× EID. Charge sharing 0.3 cuts the iodine
+recovery to 0.57×. With only 2 bins, three-material decomposition is
 underdetermined; the fit returns the smallest solution that explains
-the data, which puts about 19 mg/mL of gadolinium into the pure iodine
+the data, which puts about 9 mg/mL of gadolinium into the pure iodine
 insert. That failure is left visible and is the K-edge challenge's
 starting point.
 
@@ -358,8 +364,8 @@ Agatston-like: area above 130 HU in a vessel ROI (mm²) times the
 standard peak-HU density weight (1–4), computed for gated, truth, and
 ungated images. The prospective dose fraction is defined as the gate
 width. Measured at 70 bpm, gate 75% ± 7.5%: 167/1080 views selected,
-Agatston 351 vs truth 381 (ungated 320), plaque peak 1196 HU gated
-vs 1008 HU ungated. A wider gate can lower RMSE simply by using more
+Agatston 351 vs truth 381 (ungated 320), plaque peak 1261 HU gated
+vs 1068 HU ungated. A wider gate can lower RMSE simply by using more
 views, so peak HU and score recovery are the motion-freeze metrics.
 Higher heart rate did not degrade monotonically in spot checks
 because more beats also improve phase/view coverage.
@@ -371,8 +377,7 @@ one: photon-count variance propagated through FBP to the background ROI
 measurement sets the common HU level. Measuring the ratio from one pair
 of seeds, as before, moved the saving by tens of percentage points.
 Dose saving at matched noise is 1 − (σ_TCM/σ_fixed)². Benefit is phantom-dependent: the elliptical
-pelvis at strength 0.8 saves 22% (organ proxy 0.246 vs 0.363; 24 seeds
-measured directly give 30%), while head/thorax centre-ray modulation is
+pelvis at strength 0.8 saves 33% (organ proxy 0.242 vs 0.363), while head/thorax centre-ray modulation is
 neutral to slightly worse on the chosen background ROI. Organ sparing
 reliably lowers the anterior proxy (thorax strength 0.5: 0.390 →
 0.307) but can hurt noise, especially on the pelvis. If both TCM
@@ -387,8 +392,8 @@ is at matched *mean* slice noise, uniformity is CV of σ(z).
 FBP only, grid ≤ 96 / views ≤ 180 / rays ≤ 192 (16 slices × 3
 protocols × 2 seeds). Measured at angular 0.4 / longitudinal 0.5
 (grid 64, 120 views, 128 rays): scout S(z) 1.99 (neck) … 4.22
-(pelvis), mA(z) 0.44…1.39, saving angular-only 1.4% vs full 2.8%,
-noise CV(z) 0.268 fixed → 0.128 full, organ proxies full/fixed
+(pelvis), mA(z) 0.44…1.40, saving angular-only 1.4% vs full 2.8%,
+noise CV(z) 0.270 fixed → 0.128 full, organ proxies full/fixed
 lens 0.365/0.363 (head slices gain dose), thyroid 0.237/0.363,
 breast 0.312/0.363. The honest headline is uniformity + organ
 proxies, with a few percent mean-noise saving: over-modulating
@@ -454,8 +459,8 @@ use FBP with the selected apodisation (filter "none" falls back
 to Shepp–Logan); iterative methods apply to absorption only.
 Scatter is not modelled in the grating channels (it would add
 counts but destroy visibility). Measured at defaults (180 views,
-I₀=10^5.3, V₀=0.30): cartilage phase CNR 4.4 vs absorption 0.33
-(ratio ~13×); noiseless (360 views) cartilage density +6.51% (truth +6.5%), lung ε 0.0849 (truth 0.085); emphysema 0.8 drops
+I₀=10^5.3, V₀=0.30): cartilage phase CNR 4.4 vs absorption 0.36
+(ratio ~12×); noiseless (360 views) cartilage density +6.51% (truth +6.5%), lung ε 0.0849 (truth 0.085); emphysema 0.8 drops
 lung ε to 0.031 (0.37× healthy) with lung HU unchanged at
 −700 HU. Six anchors assert the CNR ratio (>5), ε and density
 recovery, the emphysema ε drop at fixed HU, and the
@@ -546,8 +551,8 @@ slots 55–63). CLI: `ct campaign [reference|mindose|maxdose]`,
 Calibration (measured with the CLI policies; reference = sensible
 per-case protocols in `campaign::reference_input`, min-dose =
 reference settings at I₀=10^3.5, max-dose = reference settings at
-I₀=10^6.5): reference passes 8/8 (4 excellent, min q 1.10 on the cardiac case) at 178.4/207 mGy for 676 points; min-dose fails 8/8
-at 6.9 mGy for 142 points; max-dose costs 33× the budget. Both extremes lose, by
+I₀=10^6.5): reference passes 8/8 (4 excellent, min q 1.04 on the TCM case) at 178.4/207 mGy for 668 points; min-dose fails 8/8
+at 6.9 mGy for 195 points; max-dose costs 33× the budget. Both extremes lose, by
 construction and by measurement; six validation anchors assert the
 reference/min/max properties (max-dose priced analytically via
 `campaign::protocol_dose`, which mirrors each mode's dose
@@ -672,8 +677,12 @@ aux[3]=pixel spacing mm, followed by HU pixels.
 - No focal-spot blur or detector crosstalk. Scatter is a kernel
   model, not Monte Carlo; bowtie is a parabola, not a shaped filter
   with spectral hardening across the fan.
-- Spectrum/material tables are textbook-shaped approximations, not
-  NIST-tabulated; absolute HU of bone/iodine vs kVp is indicative.
+- Attenuation is NIST data, but the tube spectrum is not: nine energy
+  bins of a Kramers shape with an approximate filter and no tungsten
+  characteristic lines, so absolute HU of bone/iodine vs kVp still
+  depends on it. Bone below cortical density keeps cortical bone's
+  energy dependence, and the space contrast agent takes up in water
+  is ignored.
 - Dose is a toy calibration, not a dosimetry model.
 - TV is ASD-POCS gradient descent, not a proximal/ADMM solver;
   at full data it loses to FBP (projector mismatch). MBIR uses
@@ -727,8 +736,8 @@ aux[3]=pixel spacing mm, followed by HU pixels.
 - Learned PnP is only as good as its synthetic training
   distribution (soft/fat/bone/lung ellipses, grid 128, no metal/
   iodine/motion/scatter): out-of-distribution structures are
-  partly erased toward familiar tissue (metal ROI 0.29×, near-metal
-  lesion contrast about halved, anchored), lesion contrast
+  partly erased toward familiar tissue (metal ROI 0.25×, near-metal
+  lesion contrast erased, anchored), lesion contrast
   shrinks even in-distribution while CNR rises, and the target
   being clean phantom HU means mild deblurring/hallucinated
   sharpness is possible. It is a teaching model of learned
