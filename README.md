@@ -169,4 +169,6 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the tests on Linux and
 Windows for every push, and checks that `index.html` was built from the
 current source. After changing `src/`, run `./build-wasm.sh` with the Rust
 version named in that file and commit the page. Pushing a tag such as
-`v0.5.0` publishes a release with the Windows programs.
+`v0.5.0` publishes a release with the Windows programs. You can also
+publish the release on GitHub's Releases page with a new tag; CI then adds
+the files to it. The tag must match the version in `Cargo.toml`.

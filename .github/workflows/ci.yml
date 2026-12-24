@@ -1,8 +1,9 @@
 name: CI
 
 # Every push and pull request: tests, lint, and a check that index.html is
-# built from the current source. Pushing a tag vX.Y.Z also publishes a
-# release with the Windows programs.
+# built from the current source. A new tag vX.Y.Z also publishes a release
+# with the Windows programs. Push the tag with git, or create it by
+# publishing a release on GitHub's Releases page.
 on:
   push:
     branches: ["**"]
@@ -87,11 +88,16 @@ jobs:
         with:
           name: windows-programs
           path: dist
-      - name: Create the release
+      - name: Publish the release files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp index.html dist/
           (cd dist && sha256sum ct.exe ct-gui.exe index.html > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
-            --title "CT Tomography Lab $GITHUB_REF_NAME"
+          # A release made on the Releases page already exists: add the files.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
+              --title "CT Tomography Lab $GITHUB_REF_NAME"
+          fi
