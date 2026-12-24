@@ -164,3 +164,9 @@ collapse, bin sparsity cost and zero-amplitude control, and campaign
 calibration (reference policy 8/8 inside budget, min-dose fails
 quality, max-dose busts budget, patient factors forced). `cargo test` runs
 the same anchors plus API and DICOM invariants.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests on Linux and
+Windows for every push, and checks that `index.html` was built from the
+current source. After changing `src/`, run `./build-wasm.sh` with the Rust
+version named in that file and commit the page. Pushing a tag such as
+`v0.5.0` publishes a release with the Windows programs.

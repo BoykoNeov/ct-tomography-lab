@@ -2500,43 +2500,43 @@ fn tcm_stack(inp: &Input) -> Output {
 }
 
 // ------------------------------------------- phase-contrast / dark-field
-/// Grating-interferometry mode (mode 9; mode 8 is the DICOM-import
-/// flat form). One acquisition, three channels, as in a Talbot-Lau
-/// system where phase stepping of the analyser grating yields, per
-/// ray: mean transmission (absorption), fringe phase shift
-/// (differential phase / refraction) and fringe visibility loss
-/// (dark-field / small-angle scattering).
-///
-/// The grating model is phenomenological (labelled as such in the UI
-/// and docs): no Talbot carpet, grating periods, phase stepping or
-/// phase wrapping — the three retrieved signals are modelled
-/// directly, with per-ray noise from the detected photon count N and
-/// the reference fringe visibility V0:
-///
-///   absorption   p = -ln T                       (existing pipeline)
-///   diff. phase  alpha(s) = d/ds ∫ rho_e dl      [cm per unit s]
-///                sigma_alpha = K_PHASE / (V0 sqrt(N))
-///   dark-field   D = -ln(V/V0) = ∫ epsilon dl    [dimensionless]
-///                sigma_D = sqrt(2) / (V0 sqrt(N))
-///
-/// sigma_D's sqrt(2)/(V0 sqrt(N)) is the standard visibility-
-/// estimation scaling; K_PHASE folds the grating angular sensitivity
-/// (period / Talbot distance / energy) into the alpha units and is
-/// calibrated so the soft-tissue CNR advantage is large but finite
-/// (measured in the anchors). rho_e is relative electron density,
-/// epsilon the dark-field coefficient in cm^-1.
-///
-/// Reconstruction: the differential-phase sinogram is integrated
-/// along the detector (trapezoid, endpoint-detrended — the object
-/// sits inside the field of view, so the projected density is zero
-/// at both detector edges) to recover the projected density
-/// ∫ rho_e dl, then standard FBP. In exact arithmetic this equals
-/// Hilbert-filter FBP (ramp x 1/(i nu) ~ sign(nu)); integration is
-/// chosen because it reuses the fan-beam Parker-weighted FBP
-/// unchanged. The dark-field sinogram D is FBP-reconstructed
-/// directly into an epsilon map. Both channels use FBP with the
-/// selected apodisation (filter "none" falls back to Shepp-Logan);
-/// SART/TV/MBIR apply to the absorption channel only.
+// Grating-interferometry mode (mode 9; mode 8 is the DICOM-import
+// flat form). One acquisition, three channels, as in a Talbot-Lau
+// system where phase stepping of the analyser grating yields, per
+// ray: mean transmission (absorption), fringe phase shift
+// (differential phase / refraction) and fringe visibility loss
+// (dark-field / small-angle scattering).
+//
+// The grating model is phenomenological (labelled as such in the UI
+// and docs): no Talbot carpet, grating periods, phase stepping or
+// phase wrapping — the three retrieved signals are modelled
+// directly, with per-ray noise from the detected photon count N and
+// the reference fringe visibility V0:
+//
+//   absorption   p = -ln T                       (existing pipeline)
+//   diff. phase  alpha(s) = d/ds ∫ rho_e dl      [cm per unit s]
+//                sigma_alpha = K_PHASE / (V0 sqrt(N))
+//   dark-field   D = -ln(V/V0) = ∫ epsilon dl    [dimensionless]
+//                sigma_D = sqrt(2) / (V0 sqrt(N))
+//
+// sigma_D's sqrt(2)/(V0 sqrt(N)) is the standard visibility-
+// estimation scaling; K_PHASE folds the grating angular sensitivity
+// (period / Talbot distance / energy) into the alpha units and is
+// calibrated so the soft-tissue CNR advantage is large but finite
+// (measured in the anchors). rho_e is relative electron density,
+// epsilon the dark-field coefficient in cm^-1.
+//
+// Reconstruction: the differential-phase sinogram is integrated
+// along the detector (trapezoid, endpoint-detrended — the object
+// sits inside the field of view, so the projected density is zero
+// at both detector edges) to recover the projected density
+// ∫ rho_e dl, then standard FBP. In exact arithmetic this equals
+// Hilbert-filter FBP (ramp x 1/(i nu) ~ sign(nu)); integration is
+// chosen because it reuses the fan-beam Parker-weighted FBP
+// unchanged. The dark-field sinogram D is FBP-reconstructed
+// directly into an epsilon map. Both channels use FBP with the
+// selected apodisation (filter "none" falls back to Shepp-Logan);
+// SART/TV/MBIR apply to the absorption channel only.
 
 /// Healthy-lung dark-field coefficient, cm^-1: ~8 cm of lung gives
 /// V/V0 = exp(-0.68) ~ 0.5, the right order for grating dark-field

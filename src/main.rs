@@ -323,8 +323,8 @@ fn sweep(kind: &str, base: &Input) {
 fn run_campaign_cli(policy: Policy, label: &str) {
     println!("protocol campaign - {} policy (8 cases, total budget {:.0} mGy)",
              label, campaign::total_budget_mgy());
-    println!("{:<4} {:<28} {:>10} {:>8} {:>6} {:>9} {:>8}  {}",
-             "case", "name", "metric", "gate", "q", "dose", "share", "grade");
+    println!("{:<4} {:<28} {:>10} {:>8} {:>6} {:>9} {:>8}  grade",
+             "case", "name", "metric", "gate", "q", "dose", "share");
     let results = campaign::run_campaign(policy);
     let (mut dose, mut points, mut passed) = (0.0, 0.0, 0usize);
     for c in &results {

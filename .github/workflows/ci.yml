@@ -1,0 +1,97 @@
+name: CI
+
+# Every push and pull request: tests, lint, and a check that index.html is
+# built from the current source. Pushing a tag vX.Y.Z also publishes a
+# release with the Windows programs.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so that the WASM build is byte-for-byte reproducible. When you
+  # change it, run ./build-wasm.sh with the same version and commit the page.
+  RUSTUP_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Tests and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      # Compiler warnings and likely bugs only; style lints are left out.
+      - run: cargo clippy --release --locked --all-targets -- -A clippy::all -D warnings -D clippy::correctness -D clippy::suspicious
+      - run: cargo test --release --locked
+
+  page:
+    name: index.html is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - run: ./build-wasm.sh
+      - name: Compare with the committed page
+        run: |
+          if ! git diff --quiet -- index.html; then
+            echo "::error::index.html does not match the source. Run ./build-wasm.sh with Rust $RUSTUP_TOOLCHAIN and commit the result."
+            exit 1
+          fi
+
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Link the C runtime in, so the programs run without the VC++ package.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - run: .\target\release\ct.exe list
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-programs
+          path: |
+            target/release/ct.exe
+            target/release/ct-gui.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, page, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml."
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-programs
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp index.html dist/
+          (cd dist && sha256sum ct.exe ct-gui.exe index.html > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
+            --title "CT Tomography Lab $GITHUB_REF_NAME"
